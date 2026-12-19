@@ -25,3 +25,9 @@ ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 base64 = "0.22"
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip", "json"] }
 # --- user interface (settings window) ---
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "thread-pool", "x11", "wayland", "image-without-codecs", "advanced-shaping"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+# Headless rendering of the settings window for screenshots (see src/ui/snapshots.rs).
+iced_test = "0.14"
