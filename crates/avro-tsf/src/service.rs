@@ -24,12 +24,15 @@ use avro_core::{Engine, KeyCode, KeyInput};
 use avro_shared::config::ConfigWatcher;
 use avro_shared::{Config, UiLanguage, userdata};
 use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
     SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::TextServices::*;
-use windows::Win32::UI::WindowsAndMessaging::GetMessageExtraInfo;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetMessageExtraInfo, GetWindowThreadProcessId,
+};
 use windows_core::{BOOL, ComObject, GUID, IUnknownImpl, Interface, Ref, implement};
 
 use crate::candidate::{self, Banner, CandidateWindow, Style};
@@ -439,6 +442,7 @@ impl TextService_Impl {
     fn end_composition_with(&self, text: Option<String>) {
         let comp = self.composition.borrow_mut().take();
         let ctx = self.composition_context.borrow_mut().take();
+        self.text_rect.set(None);
         self.hide_candidates();
         let (Some(comp), Some(ctx)) = (comp, ctx) else {
             return;
@@ -460,9 +464,23 @@ impl TextService_Impl {
         }
     }
 
+    /// Is the user typing in this thread's program? The mode is shared, so
+    /// every program with the text service hears about a change.
+    fn has_focus(&self) -> bool {
+        let tm = self.thread_mgr.borrow().clone();
+        if let Some(tm) = tm
+            && unsafe { tm.IsThreadFocus() }.is_ok_and(|b| b.as_bool())
+        {
+            return true;
+        }
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), None) == GetCurrentThreadId() }
+    }
+
     fn show_mode_banner(&self) {
         let cfg = self.cfg();
-        if !cfg.ui.show_mode_banner {
+        // Only the program being typed in shows it, not every program at
+        // once.
+        if !cfg.ui.show_mode_banner || !self.has_focus() {
             return;
         }
         let bangla = self.engine.borrow().mode() == InputMode::Bangla;
@@ -560,6 +578,8 @@ impl TextService {
                     .set(text_ext(ec, ctx, &c).or(self.text_rect.get()));
             }
         } else {
+            // The word is finished: popups must not appear at its old place.
+            self.text_rect.set(None);
             let existing = self.composition.borrow_mut().take();
             if let Some(c) = existing {
                 set_text(ec, ctx, &c, "")?;
@@ -934,6 +954,7 @@ impl ITfCompositionSink_Impl for TextService_Impl {
             // the text stays where it is; forget the word.
             *self.composition.borrow_mut() = None;
             *self.composition_context.borrow_mut() = None;
+            self.text_rect.set(None);
             self.engine.borrow_mut().reset();
             self.hide_candidates();
             Ok(())
