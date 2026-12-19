@@ -24,7 +24,9 @@ use avro_core::{Engine, KeyCode, KeyInput};
 use avro_shared::config::ConfigWatcher;
 use avro_shared::{Config, UiLanguage, userdata};
 use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Variant::{VARIANT, VT_UNKNOWN};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
     SendInput, VIRTUAL_KEY,
@@ -33,7 +35,7 @@ use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetMessageExtraInfo, GetWindowThreadProcessId,
 };
-use windows_core::{BOOL, ComObject, GUID, IUnknownImpl, Interface, Ref, implement};
+use windows_core::{BOOL, ComObject, GUID, IUnknown, IUnknownImpl, Interface, Ref, implement};
 
 use crate::candidate::{self, Banner, CandidateWindow, Style};
 use crate::edit;
@@ -127,6 +129,9 @@ pub struct TextService {
     preserved: Cell<Option<(u32, u32)>>,
     eaten: RefCell<HashSet<usize>>,
     text_rect: Cell<Option<RECT>>,
+    /// The focused text field asks for a password (see
+    /// [`is_password_field`]).
+    password_context: RefCell<Option<ITfContext>>,
     /// Remembered choices are read on the first key press, not when the
     /// text service is loaded into a program.
     choices_loaded: Cell<bool>,
@@ -155,6 +160,7 @@ impl TextService {
             preserved: Cell::new(None),
             eaten: RefCell::new(HashSet::new()),
             text_rect: Cell::new(None),
+            password_context: RefCell::new(None),
             choices_loaded: Cell::new(false),
         }
     }
@@ -175,6 +181,20 @@ impl TextService {
             show_typed_letters: c.ui.show_typed_letters,
             bangla_ui: c.ui.language == UiLanguage::Bangla,
         }
+    }
+
+    /// May we compose in this text field? Not where the application turned
+    /// the keyboard off (password boxes, read-only views: TSF's
+    /// keyboard-disabled and empty-context compartments), nor in a field
+    /// whose input scope says password. Keys then go to the application
+    /// untouched, as every Windows input method does.
+    fn may_type_into(&self, ctx: &ITfContext) -> bool {
+        let password = self
+            .password_context
+            .borrow()
+            .as_ref()
+            .is_some_and(|p| p.as_raw() == ctx.as_raw());
+        !password && !keyboard_disabled(ctx)
     }
 
     /// Would we handle this key? Must not change any state.
@@ -533,6 +553,111 @@ impl TextService_Impl {
         let text = self.engine.borrow_mut().commit_candidate(index);
         self.end_composition_with(text);
     }
+
+    /// Find out (once per focus change, in a read-only edit session that
+    /// runs when the application allows) whether the field in focus asks
+    /// for a password.
+    fn check_password_field(&self, ctx: Option<ITfContext>) {
+        *self.password_context.borrow_mut() = None;
+        let Some(ctx) = ctx else {
+            return;
+        };
+        let me = self.obj();
+        let field = ctx.clone();
+        let r = edit::request(
+            &ctx,
+            self.client_id.get(),
+            TF_ES_ASYNCDONTCARE | TF_ES_READ,
+            move |ec| {
+                if is_password_field(ec, &field) {
+                    log::debug!("password field: leaving its keys alone");
+                    *me.password_context.borrow_mut() = Some(field);
+                }
+                Ok(())
+            },
+        );
+        if let Err(e) = r {
+            log::debug!("cannot read the input scope: {e}");
+        }
+    }
+}
+
+/// The application turned the keyboard off for this context, or it is an
+/// empty context (no real text field).
+fn keyboard_disabled(ctx: &ITfContext) -> bool {
+    let Ok(cm) = ctx.cast::<ITfCompartmentMgr>() else {
+        return false;
+    };
+    [
+        GUID_COMPARTMENT_KEYBOARD_DISABLED,
+        GUID_COMPARTMENT_EMPTYCONTEXT,
+    ]
+    .iter()
+    .any(|guid| unsafe {
+        cm.GetCompartment(guid)
+            .and_then(|c| c.GetValue())
+            .ok()
+            .and_then(|v| variant_as_i4(&v))
+            .is_some_and(|v| v != 0)
+    })
+}
+
+/// Does the input scope of the text at the cursor say "password"?
+fn is_password_field(ec: u32, ctx: &ITfContext) -> bool {
+    unsafe {
+        let prop = match ctx.GetAppProperty(&GUID_PROP_INPUTSCOPE) {
+            Ok(p) => p,
+            Err(_) => match ctx
+                .GetProperty(&GUID_PROP_INPUTSCOPE)
+                .and_then(|p| p.cast::<ITfReadOnlyProperty>())
+            {
+                Ok(p) => p,
+                Err(_) => return false,
+            },
+        };
+        let mut sel = [TF_SELECTION::default()];
+        let mut fetched = 0u32;
+        if ctx
+            .GetSelection(ec, TF_DEFAULT_SELECTION, &mut sel, &mut fetched)
+            .is_err()
+            || fetched == 0
+        {
+            return false;
+        }
+        let [s] = sel;
+        let Some(range) = ManuallyDrop::into_inner(s.range) else {
+            return false;
+        };
+        let Some(scope) = prop
+            .GetValue(ec, &range)
+            .ok()
+            .and_then(take_unknown)
+            .and_then(|u| u.cast::<ITfInputScope>().ok())
+        else {
+            return false;
+        };
+        let mut list = std::ptr::null_mut();
+        let mut count = 0u32;
+        if scope.GetInputScopes(&mut list, &mut count).is_err() || list.is_null() {
+            return false;
+        }
+        let password = std::slice::from_raw_parts(list, count as usize)
+            .iter()
+            .any(|s| *s == IS_PASSWORD || *s == IS_NUMERIC_PASSWORD);
+        CoTaskMemFree(Some(list as *const _));
+        password
+    }
+}
+
+/// The object in a `VT_UNKNOWN` VARIANT, taking over its reference.
+fn take_unknown(mut v: VARIANT) -> Option<IUnknown> {
+    unsafe {
+        let inner = &mut *v.Anonymous.Anonymous;
+        if inner.vt != VT_UNKNOWN {
+            return None;
+        }
+        ManuallyDrop::take(&mut inner.Anonymous.punkVal)
+    }
 }
 
 impl TextService {
@@ -744,6 +869,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             *self.banner.borrow_mut() = None;
             *self.composition.borrow_mut() = None;
             *self.composition_context.borrow_mut() = None;
+            *self.password_context.borrow_mut() = None;
             self.client_id.set(0);
             Ok(())
         })
@@ -809,6 +935,10 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     InputMode::Bangla
                 };
                 let _ = self.engine.borrow_mut().set_mode(mode);
+
+                // Activated while a text field already has the focus.
+                let top = tm.GetFocus().ok().and_then(|dm| dm.GetTop().ok());
+                self.check_password_field(top);
             }
 
             let cfg = self.cfg();
@@ -851,7 +981,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnTestKeyDown(
         &self,
-        _pic: Ref<ITfContext>,
+        pic: Ref<ITfContext>,
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> windows_core::Result<BOOL> {
@@ -859,10 +989,15 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if is_replayed_key() {
                 return Ok(BOOL(0));
             }
+            // No text field: nothing to type into (OnKeyDown would give the
+            // key back, and a claimed key is lost in some programs).
+            let Some(ctx) = pic.as_ref() else {
+                return Ok(BOOL(0));
+            };
             self.poll_config(false);
             let fixed = !self.engine.borrow().is_phonetic();
             let key = keys::key_input(wparam, lparam, fixed);
-            Ok(self.would_eat(&key).into())
+            Ok((self.would_eat(&key) && self.may_type_into(ctx)).into())
         })
     }
 
@@ -893,6 +1028,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             let Some(ctx) = pic.as_ref().cloned() else {
                 return Ok(BOOL(0));
             };
+            if !self.may_type_into(&ctx) {
+                return Ok(BOOL(0));
+            }
             if !self.choices_loaded.replace(true) {
                 self.engine
                     .borrow_mut()
@@ -973,7 +1111,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
 
     fn OnSetFocus(
         &self,
-        _focus: Ref<ITfDocumentMgr>,
+        focus: Ref<ITfDocumentMgr>,
         _prev: Ref<ITfDocumentMgr>,
     ) -> windows_core::Result<()> {
         guard("ThreadMgr OnSetFocus", || {
@@ -983,12 +1121,17 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
             }
             self.text_rect.set(None);
             self.hide_candidates();
+            let top = focus.as_ref().and_then(|dm| unsafe { dm.GetTop() }.ok());
+            self.check_password_field(top);
             Ok(())
         })
     }
 
-    fn OnPushContext(&self, _pic: Ref<ITfContext>) -> windows_core::Result<()> {
-        Ok(())
+    fn OnPushContext(&self, pic: Ref<ITfContext>) -> windows_core::Result<()> {
+        guard("OnPushContext", || {
+            self.check_password_field(pic.as_ref().cloned());
+            Ok(())
+        })
     }
 
     fn OnPopContext(&self, _pic: Ref<ITfContext>) -> windows_core::Result<()> {
