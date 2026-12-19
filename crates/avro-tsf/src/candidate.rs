@@ -6,28 +6,30 @@
 //! service.
 
 use std::cell::RefCell;
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::PCWSTR;
 
-use crate::util::wide_z;
+use crate::util::{guard_proc, wide_z};
 
 const CANDIDATE_CLASS: PCWSTR = windows_core::w!("AvroRevivedCandidateWindow");
 const BANNER_CLASS: PCWSTR = windows_core::w!("AvroRevivedModeBanner");
 const BANNER_TIMER: usize = 1;
 
 /// Colours and sizes, from the user's settings.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Style {
     /// Point size of suggestion text.
     pub points: f32,
     pub high_contrast: bool,
     pub show_typed_letters: bool,
     pub bangla_ui: bool,
+    /// Caps Lock is on: say so under the suggestions.
+    pub caps_lock: bool,
 }
 
 impl Default for Style {
@@ -37,24 +39,25 @@ impl Default for Style {
             high_contrast: false,
             show_typed_letters: true,
             bangla_ui: true,
+            caps_lock: false,
         }
     }
 }
 
-struct Palette {
-    bg: COLORREF,
-    text: COLORREF,
-    dim: COLORREF,
-    border: COLORREF,
-    sel_bg: COLORREF,
-    sel_text: COLORREF,
+pub(crate) struct Palette {
+    pub(crate) bg: COLORREF,
+    pub(crate) text: COLORREF,
+    pub(crate) dim: COLORREF,
+    pub(crate) border: COLORREF,
+    pub(crate) sel_bg: COLORREF,
+    pub(crate) sel_text: COLORREF,
 }
 
-fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+pub(crate) fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16)
 }
 
-fn palette(high_contrast: bool) -> Palette {
+pub(crate) fn palette(high_contrast: bool) -> Palette {
     if high_contrast {
         Palette {
             bg: rgb(0, 0, 0),
@@ -87,6 +90,8 @@ struct State {
     /// y offset of the first suggestion row and the row height (pixels).
     rows_top: i32,
     row_h: i32,
+    /// Height of the Caps Lock line (0 when it is not shown).
+    caps_h: i32,
     on_click: Option<ClickHandler>,
 }
 
@@ -152,13 +157,60 @@ fn create_popup(class: PCWSTR) -> Option<HWND> {
     }
 }
 
-fn dpi(hwnd: HWND) -> i32 {
-    let d = unsafe { GetDpiForWindow(hwnd) } as i32;
-    if d > 0 { d } else { 96 }
+type GetDpiForWindowFn = unsafe extern "system" fn(HWND) -> u32;
+
+/// `GetDpiForWindow` exists only on Windows 10 (1607+): look it up at run
+/// time so the DLL still loads on Windows 7 and 8.
+fn get_dpi_for_window() -> Option<GetDpiForWindowFn> {
+    static F: OnceLock<Option<GetDpiForWindowFn>> = OnceLock::new();
+    *F.get_or_init(|| unsafe {
+        let user32 = GetModuleHandleW(windows_core::w!("user32.dll")).ok()?;
+        let f = GetProcAddress(user32, windows_core::s!("GetDpiForWindow"))?;
+        Some(std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            GetDpiForWindowFn,
+        >(f))
+    })
 }
 
-fn make_font(points: f32, dpi: i32, face: &str, bold: bool) -> HFONT {
-    let height = -((points * dpi as f32 / 72.0).round() as i32);
+pub(crate) fn dpi(hwnd: HWND) -> i32 {
+    if let Some(f) = get_dpi_for_window() {
+        let d = unsafe { f(hwnd) } as i32;
+        if d > 0 {
+            return d;
+        }
+    }
+    unsafe {
+        let hdc = GetDC(Some(hwnd));
+        let d = GetDeviceCaps(Some(hdc), LOGPIXELSY);
+        ReleaseDC(Some(hwnd), hdc);
+        if d > 0 { d } else { 96 }
+    }
+}
+
+/// Font for Bangla text: "Nirmala UI" (Windows 8+), else "Vrinda"
+/// (Windows 7).
+pub(crate) fn bangla_face() -> &'static str {
+    static FACE: OnceLock<&'static str> = OnceLock::new();
+    FACE.get_or_init(|| unsafe {
+        let font = create_font(-16, "Nirmala UI", false);
+        let hdc = GetDC(None);
+        let old = SelectObject(hdc, font.into());
+        let mut buf = [0u16; 64];
+        GetTextFaceW(hdc, Some(&mut buf));
+        SelectObject(hdc, old);
+        ReleaseDC(None, hdc);
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let actual = String::from_utf16_lossy(&buf[..len]);
+        if actual.eq_ignore_ascii_case("Nirmala UI") {
+            "Nirmala UI"
+        } else {
+            "Vrinda"
+        }
+    })
+}
+
+pub(crate) fn create_font(height: i32, face: &str, bold: bool) -> HFONT {
     let face = wide_z(face);
     unsafe {
         CreateFontW(
@@ -184,7 +236,36 @@ fn make_font(points: f32, dpi: i32, face: &str, bold: bool) -> HFONT {
     }
 }
 
-fn text_size(hdc: HDC, font: HFONT, text: &str) -> (i32, i32) {
+thread_local! {
+    /// Fonts are created once per size and reused (they are never freed:
+    /// only a handful of sizes are ever used).
+    static FONTS: RefCell<std::collections::HashMap<(i32, bool, bool), HFONT>> = RefCell::new(Default::default());
+}
+
+/// A cached font. `bangla` selects the Bangla face, otherwise Segoe UI.
+pub(crate) fn make_font(points: f32, dpi: i32, bangla: bool, bold: bool) -> HFONT {
+    // Vrinda (Windows 7) draws Bangla much smaller than Nirmala UI at the
+    // same point size.
+    let points = if bangla && bangla_face() == "Vrinda" {
+        points * 1.15
+    } else {
+        points
+    };
+    let height = -((points * dpi as f32 / 72.0).round() as i32);
+    FONTS.with(|f| {
+        *f.borrow_mut()
+            .entry((height, bangla, bold))
+            .or_insert_with(|| {
+                create_font(
+                    height,
+                    if bangla { bangla_face() } else { "Segoe UI" },
+                    bold,
+                )
+            })
+    })
+}
+
+pub(crate) fn text_size(hdc: HDC, font: HFONT, text: &str) -> (i32, i32) {
     let w: Vec<u16> = text.encode_utf16().collect();
     let mut rc = RECT::default();
     unsafe {
@@ -201,7 +282,7 @@ fn text_size(hdc: HDC, font: HFONT, text: &str) -> (i32, i32) {
     (rc.right - rc.left, rc.bottom - rc.top)
 }
 
-fn draw_text(
+pub(crate) fn draw_text(
     hdc: HDC,
     font: HFONT,
     color: COLORREF,
@@ -225,7 +306,7 @@ fn draw_text(
     }
 }
 
-fn fill(hdc: HDC, rc: &RECT, color: COLORREF) {
+pub(crate) fn fill(hdc: HDC, rc: &RECT, color: COLORREF) {
     unsafe {
         let b = CreateSolidBrush(color);
         FillRect(hdc, rc, b);
@@ -234,7 +315,7 @@ fn fill(hdc: HDC, rc: &RECT, color: COLORREF) {
 }
 
 /// Work area of the monitor containing `rc`.
-fn work_area(rc: &RECT) -> RECT {
+pub(crate) fn work_area(rc: &RECT) -> RECT {
     unsafe {
         let mon = MonitorFromRect(rc, MONITOR_DEFAULTTONEAREST);
         let mut mi = MONITORINFO {
@@ -314,10 +395,10 @@ impl CandidateWindow {
         let dpi = dpi(hwnd);
         let scale = dpi as f32 / 96.0;
         let pad = (10.0 * scale) as i32;
-        let (w, h, rows_top, row_h) = unsafe {
+        let (w, h, rows_top, row_h, caps_h) = unsafe {
             let hdc = GetDC(Some(hwnd));
-            let font = make_font(style.points, dpi, "Nirmala UI", false);
-            let small = make_font((style.points * 0.7).max(11.0), dpi, "Segoe UI", false);
+            let font = make_font(style.points, dpi, true, false);
+            let small = make_font((style.points * 0.7).max(11.0), dpi, false, false);
             let mut max_w = (180.0 * scale) as i32;
             let mut row_h = 0;
             for it in items {
@@ -335,19 +416,32 @@ impl CandidateWindow {
             let hint = hint_text(style.bangla_ui);
             let (hw, hh) = text_size(hdc, small, hint);
             max_w = max_w.max(hw);
-            let h = top + row_h * items.len() as i32 + hh + pad;
-            let _ = DeleteObject(font.into());
-            let _ = DeleteObject(small.into());
+            let caps_h = if style.caps_lock {
+                let caps_font = caps_font(style, dpi);
+                let (cw, ch) = text_size(hdc, caps_font, caps_text(style.bangla_ui));
+                max_w = max_w.max(cw);
+                ch + pad / 3
+            } else {
+                0
+            };
+            let h = top + row_h * items.len() as i32 + caps_h + hh + pad;
             ReleaseDC(Some(hwnd), hdc);
-            (max_w + 2 * pad + (24.0 * scale) as i32, h, top, row_h)
+            (
+                max_w + 2 * pad + (24.0 * scale) as i32,
+                h,
+                top,
+                row_h,
+                caps_h,
+            )
         };
         with_state(hwnd, |st| {
             st.roman = roman.to_string();
             st.items = items.to_vec();
             st.selected = selected.min(items.len() - 1);
-            st.style = style.clone();
+            st.style = *style;
             st.rows_top = rows_top;
             st.row_h = row_h;
+            st.caps_h = caps_h;
         });
         let (x, y) = place(&anchor, w, h, (4.0 * scale) as i32);
         unsafe {
@@ -375,6 +469,27 @@ impl Drop for CandidateWindow {
     }
 }
 
+fn caps_text(bangla: bool) -> &'static str {
+    if bangla {
+        "Caps Lock চালু আছে"
+    } else {
+        "Caps Lock is on"
+    }
+}
+
+fn caps_font(style: &Style, dpi: i32) -> HFONT {
+    make_font((style.points * 0.7).max(11.0), dpi, style.bangla_ui, true)
+}
+
+/// Dark amber on white (readable), yellow in high contrast.
+fn caps_color(high_contrast: bool) -> COLORREF {
+    if high_contrast {
+        rgb(255, 255, 0)
+    } else {
+        rgb(150, 82, 0)
+    }
+}
+
 fn hint_text(bangla: bool) -> &'static str {
     if bangla {
         "↑ ↓ বেছে নিন  ·  Space লিখুন"
@@ -389,7 +504,7 @@ unsafe extern "system" fn candidate_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    unsafe {
+    guard_proc("candidate window", || unsafe {
         match msg {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_SETCURSOR => {
@@ -426,7 +541,7 @@ unsafe extern "system" fn candidate_proc(
             WM_ERASEBKGND => LRESULT(1),
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
-    }
+    })
 }
 
 fn paint_candidates(hwnd: HWND) {
@@ -452,9 +567,9 @@ fn paint_candidates(hwnd: HWND) {
                 bottom: rc.bottom - bw,
             };
             fill(mem, &inner, pal.bg);
-            let font = make_font(st.style.points, dpi, "Nirmala UI", false);
-            let bold = make_font(st.style.points, dpi, "Nirmala UI", true);
-            let small = make_font((st.style.points * 0.7).max(11.0), dpi, "Segoe UI", false);
+            let font = make_font(st.style.points, dpi, true, false);
+            let bold = make_font(st.style.points, dpi, true, true);
+            let small = make_font((st.style.points * 0.7).max(11.0), dpi, false, false);
             if st.style.show_typed_letters && !st.roman.is_empty() {
                 let r = RECT {
                     left: pad,
@@ -498,7 +613,24 @@ fn paint_candidates(hwnd: HWND) {
                     DT_LEFT,
                 );
             }
-            let hint_top = st.rows_top + st.items.len() as i32 * st.row_h;
+            let mut hint_top = st.rows_top + st.items.len() as i32 * st.row_h;
+            if st.caps_h > 0 {
+                let cr = RECT {
+                    left: pad,
+                    top: hint_top,
+                    right: rc.right - pad,
+                    bottom: hint_top + st.caps_h,
+                };
+                draw_text(
+                    mem,
+                    caps_font(&st.style, dpi),
+                    caps_color(st.style.high_contrast),
+                    caps_text(st.style.bangla_ui),
+                    &cr,
+                    DT_LEFT,
+                );
+                hint_top += st.caps_h;
+            }
             let hr = RECT {
                 left: pad,
                 top: hint_top,
@@ -513,9 +645,6 @@ fn paint_candidates(hwnd: HWND) {
                 &hr,
                 DT_LEFT,
             );
-            let _ = DeleteObject(font.into());
-            let _ = DeleteObject(bold.into());
-            let _ = DeleteObject(small.into());
         });
         let _ = BitBlt(hdc, 0, 0, rc.right, rc.bottom, Some(mem), 0, 0, SRCCOPY);
         SelectObject(mem, old_bmp);
@@ -549,9 +678,8 @@ impl Banner {
         let scale = dpi as f32 / 96.0;
         let (w, h) = unsafe {
             let hdc = GetDC(Some(hwnd));
-            let font = make_font(28.0, dpi, "Nirmala UI", true);
+            let font = make_font(28.0, dpi, true, true);
             let (tw, th) = text_size(hdc, font, text);
-            let _ = DeleteObject(font.into());
             ReleaseDC(Some(hwnd), hdc);
             (tw + (48.0 * scale) as i32, th + (28.0 * scale) as i32)
         };
@@ -586,7 +714,7 @@ unsafe extern "system" fn banner_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    unsafe {
+    guard_proc("mode banner", || unsafe {
         match msg {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_TIMER => {
@@ -606,15 +734,14 @@ unsafe extern "system" fn banner_proc(
                 let (text, hc) = BANNER_TEXT.with(|b| b.borrow().clone());
                 let pal = palette(hc);
                 fill(hdc, &rc, pal.sel_bg);
-                let font = make_font(28.0, dpi(hwnd), "Nirmala UI", true);
+                let font = make_font(28.0, dpi(hwnd), true, true);
                 draw_text(hdc, font, pal.sel_text, &text, &rc, DT_CENTER);
-                let _ = DeleteObject(font.into());
                 let _ = EndPaint(hwnd, &ps);
                 LRESULT(0)
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
-    }
+    })
 }
 
 /// Screen rectangle of the caret in the focused window of this thread, if

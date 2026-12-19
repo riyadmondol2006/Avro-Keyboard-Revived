@@ -34,6 +34,10 @@ pub struct EngineSettings {
     /// Type in the old Bijoy (ANSI) encoding for SutonnyMJ-style fonts
     /// instead of Unicode. Only for people who must use those fonts.
     pub output_bijoy: bool,
+    /// Digit keys (top row and number pad) type English digits 0-9 instead
+    /// of ০-৯, in every layout. For phone numbers, codes and forms that
+    /// do not accept Bangla digits. A digit finishes the word being typed.
+    pub english_digits: bool,
     /// Options for fixed keyboard layouts.
     pub fixed: FixedOptions,
 }
@@ -52,6 +56,7 @@ impl Default for EngineSettings {
             colon_is_bisharga: true,
             offer_english_word: true,
             output_bijoy: false,
+            english_digits: false,
             fixed: FixedOptions::default(),
         }
     }

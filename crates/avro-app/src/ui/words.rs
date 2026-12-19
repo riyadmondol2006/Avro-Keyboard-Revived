@@ -41,6 +41,8 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
         Some(Message::WordAdd),
         ui.body() * 1.15,
     ));
+    // The hint comes before the box: it needs English letters.
+    add = add.push(w::muted(ui, ui.t(s::WORDS_TO_HINT)));
     add = add.push(w::labelled_input(
         ui,
         ui.t(s::WORDS_TO_LABEL),
@@ -50,7 +52,6 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
         Some(Message::WordAdd),
         ui.body() * 1.15,
     ));
-    add = add.push(w::muted(ui, ui.t(s::WORDS_TO_HINT)));
     if !words.to.trim().is_empty() {
         add = add.push(
             row![
@@ -148,15 +149,36 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
         forget = forget.push(n.view(ui));
     }
 
-    column![
+    let mut page = column![
         w::h1(ui, ui.t(s::NAV_WORDS)),
         w::muted(ui, ui.t(s::WORDS_INTRO)),
-        w::card(ui, add),
-        w::card(ui, list),
-        w::card(ui, forget),
     ]
-    .spacing(ui.gap(20.0))
-    .into()
+    .spacing(ui.gap(20.0));
+    // Words from the original Avro Keyboard on this computer, if any.
+    if app.original_avro.is_some() {
+        let mut import = column![
+            w::h2(ui, ui.t(s::IMPORT_TITLE)),
+            w::muted(ui, ui.t(s::IMPORT_DESC)),
+            w::primary(
+                ui,
+                ui.t(if app.importing {
+                    s::IMPORT_BUSY
+                } else {
+                    s::IMPORT_BUTTON
+                }),
+                (!app.importing && words.loaded).then_some(Message::ImportAvro),
+            ),
+        ]
+        .spacing(ui.gap(14.0));
+        if let Some(n) = &app.import_notice {
+            import = import.push(n.view(ui));
+        }
+        page = page.push(w::card(ui, import));
+    }
+    page.push(w::card(ui, add))
+        .push(w::card(ui, list))
+        .push(w::card(ui, forget))
+        .into()
 }
 
 #[cfg(test)]

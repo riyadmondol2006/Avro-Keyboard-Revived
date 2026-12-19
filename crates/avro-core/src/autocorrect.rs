@@ -4,6 +4,7 @@
 //! kept in a separate file so upgrades never lose them.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// The built-in autocorrect list shipped with the program.
 pub const BUILTIN: &str = include_str!("../data/autocorrect.txt");
@@ -41,38 +42,60 @@ pub fn serialize(entries: &[(String, String)]) -> String {
     s
 }
 
-/// Built-in entries merged with the user's own (user entries win).
+/// The built-in list, parsed once per process on first use and shared by
+/// every engine (the input method may run one engine per application
+/// thread).
+fn builtin_map() -> &'static HashMap<&'static str, &'static str> {
+    static MAP: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        BUILTIN
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('/'))
+            .filter_map(|l| l.split_once(' '))
+            .map(|(k, v)| (k, v.trim()))
+            .filter(|(k, v)| !k.is_empty() && !v.is_empty())
+            .collect()
+    })
+}
+
+/// Built-in entries plus the user's own (user entries win). Creating one is
+/// free: the built-in list is shared and only parsed when first needed.
 #[derive(Debug, Clone, Default)]
 pub struct AutoCorrect {
-    map: HashMap<String, String>,
+    user: HashMap<String, String>,
 }
 
 impl AutoCorrect {
     pub fn builtin() -> Self {
-        let mut map = HashMap::new();
-        for (k, v) in parse(BUILTIN) {
-            map.insert(k, v);
-        }
-        Self { map }
+        Self::default()
     }
 
     pub fn with_user_entries(mut self, user: &[(String, String)]) -> Self {
         for (k, v) in user {
-            self.map.insert(k.clone(), v.clone());
+            self.user.insert(k.clone(), v.clone());
         }
         self
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.map.get(key).map(String::as_str)
+        self.user
+            .get(key)
+            .map(String::as_str)
+            .or_else(|| builtin_map().get(key).copied())
     }
 
     pub fn len(&self) -> usize {
-        self.map.len()
+        builtin_map().len()
+            + self
+                .user
+                .keys()
+                .filter(|k| !builtin_map().contains_key(k.as_str()))
+                .count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
+        self.len() == 0
     }
 }
 

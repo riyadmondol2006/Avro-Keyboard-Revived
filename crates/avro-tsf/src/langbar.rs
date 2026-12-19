@@ -3,14 +3,17 @@
 //! it switches mode; right-click shows a small menu.
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
-use windows::Win32::Foundation::{E_INVALIDARG, POINT, RECT};
+use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::HBITMAP;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows_core::{BSTR, GUID, Interface, PCWSTR, Ref, implement, w};
+use windows_core::{BSTR, GUID, Interface, PCWSTR, Ref, implement};
 
 use crate::guids::CLSID_TEXT_SERVICE;
-use crate::util::{guard, wide_z};
+use crate::util::{guard, wide, wide_z};
 
 /// Icon resource ids (100 = application icon, used by the profile).
 pub const ICON_BANGLA: u16 = 101;
@@ -22,9 +25,15 @@ pub trait ButtonHost {
     fn open_settings(&self);
 }
 
-#[implement(ITfLangBarItemButton, ITfSource)]
+const ID_TOGGLE: u32 = 1;
+const ID_SETTINGS: u32 = 2;
+
+#[implement(ITfLangBarItemButton, ITfSource, Agile = false)]
 pub struct LangBarButton {
-    host: *const dyn ButtonHost,
+    /// What the button acts on. TSF may still call the button after the
+    /// text service was deactivated, so [`LangBarButton::detach`] clears it
+    /// then and later clicks do nothing.
+    host: RefCell<Option<Rc<dyn ButtonHost>>>,
     sink: RefCell<Option<ITfLangBarItemSink>>,
     bangla: Cell<bool>,
     ui_bangla: Cell<bool>,
@@ -36,12 +45,9 @@ const CONNECT_E_CANNOTCONNECT: windows_core::HRESULT =
     windows_core::HRESULT(0x8004_0202_u32 as i32);
 
 impl LangBarButton {
-    /// # Safety
-    /// `host` must outlive the button (the text service removes the button
-    /// in `Deactivate` before it is dropped).
-    pub unsafe fn new(host: *const dyn ButtonHost, bangla: bool, ui_bangla: bool) -> Self {
+    pub fn new(host: Rc<dyn ButtonHost>, bangla: bool, ui_bangla: bool) -> Self {
         Self {
-            host,
+            host: RefCell::new(Some(host)),
             sink: RefCell::new(None),
             bangla: Cell::new(bangla),
             ui_bangla: Cell::new(ui_bangla),
@@ -68,8 +74,43 @@ impl LangBarButton {
         }
     }
 
-    fn host(&self) -> &dyn ButtonHost {
-        unsafe { &*self.host }
+    /// Forget the text service (called when it is deactivated).
+    pub fn detach(&self) {
+        *self.host.borrow_mut() = None;
+    }
+
+    /// Run `f` with the text service, if it is still there. The borrow is
+    /// released first: the action may come back to this button.
+    fn with_host(&self, f: impl FnOnce(&dyn ButtonHost)) {
+        let host = self.host.borrow().clone();
+        if let Some(h) = host {
+            f(&*h);
+        }
+    }
+
+    /// The menu: (command, text).
+    fn menu_items(&self) -> [(u32, &'static str); 2] {
+        let bn = self.ui_bangla.get();
+        let toggle = match (self.bangla.get(), bn) {
+            (true, true) => "ইংরেজিতে লিখুন",
+            (false, true) => "বাংলায় লিখুন",
+            (true, false) => "Switch to English",
+            (false, false) => "Switch to Bangla",
+        };
+        let settings = if bn {
+            "সেটিংস ও সাহায্য…"
+        } else {
+            "Settings and help…"
+        };
+        [(ID_TOGGLE, toggle), (ID_SETTINGS, settings)]
+    }
+
+    fn run(&self, id: u32) {
+        match id {
+            ID_TOGGLE => self.with_host(|h| h.toggle_mode()),
+            ID_SETTINGS => self.with_host(|h| h.open_settings()),
+            _ => {}
+        }
     }
 }
 
@@ -116,7 +157,7 @@ impl ITfLangBarItemButton_Impl for LangBarButton_Impl {
     ) -> windows_core::Result<()> {
         guard("LangBar OnClick", || {
             if click == TF_LBI_CLK_LEFT {
-                self.host().toggle_mode();
+                self.with_host(|h| h.toggle_mode());
             } else {
                 self.show_menu(*pt);
             }
@@ -124,12 +165,34 @@ impl ITfLangBarItemButton_Impl for LangBarButton_Impl {
         })
     }
 
-    fn InitMenu(&self, _menu: Ref<ITfMenu>) -> windows_core::Result<()> {
-        Ok(())
+    /// Hosts that draw the menu themselves (in their own process) ask for
+    /// its items here, and report the choice to `OnMenuSelect`.
+    fn InitMenu(&self, menu: Ref<ITfMenu>) -> windows_core::Result<()> {
+        guard("LangBar InitMenu", || {
+            let Some(menu) = menu.as_ref() else {
+                return Ok(());
+            };
+            for (id, text) in self.menu_items() {
+                unsafe {
+                    menu.AddMenuItem(
+                        id,
+                        0,
+                        HBITMAP::default(),
+                        HBITMAP::default(),
+                        &wide(text),
+                        std::ptr::null_mut(),
+                    )?;
+                }
+            }
+            Ok(())
+        })
     }
 
-    fn OnMenuSelect(&self, _id: u32) -> windows_core::Result<()> {
-        Ok(())
+    fn OnMenuSelect(&self, id: u32) -> windows_core::Result<()> {
+        guard("LangBar OnMenuSelect", || {
+            self.run(id);
+            Ok(())
+        })
     }
 
     fn GetIcon(&self) -> windows_core::Result<HICON> {
@@ -157,46 +220,56 @@ impl ITfLangBarItemButton_Impl for LangBarButton_Impl {
     }
 }
 
+/// A window of this thread to own the menu: `TrackPopupMenu` fails with a
+/// window of another thread, and the foreground window often is one (the
+/// taskbar, or another thread of the program).
+fn menu_owner() -> Option<HWND> {
+    unsafe {
+        let tid = GetCurrentThreadId();
+        let mut gti = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        if GetGUIThreadInfo(tid, &mut gti).is_ok() {
+            for h in [gti.hwndActive, gti.hwndFocus] {
+                if !h.0.is_null() {
+                    return Some(GetAncestor(h, GA_ROOT)).filter(|r| !r.0.is_null());
+                }
+            }
+        }
+        let fg = GetForegroundWindow();
+        (!fg.0.is_null() && GetWindowThreadProcessId(fg, None) == tid).then_some(fg)
+    }
+}
+
 impl LangBarButton_Impl {
     fn show_menu(&self, pt: POINT) {
-        const ID_TOGGLE: usize = 1;
-        const ID_SETTINGS: usize = 2;
-        let bn = self.ui_bangla.get();
-        let toggle = match (self.bangla.get(), bn) {
-            (true, true) => "ইংরেজিতে লিখুন",
-            (false, true) => "বাংলায় লিখুন",
-            (true, false) => "Switch to English",
-            (false, false) => "Switch to Bangla",
+        let Some(owner) = menu_owner() else {
+            log::warn!("no window to show the language bar menu with");
+            return;
         };
-        let settings = if bn {
-            "সেটিংস ও সাহায্য…"
-        } else {
-            "Settings and help…"
-        };
-        unsafe {
+        let cmd = unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
-            let t = wide_z(toggle);
-            let s = wide_z(settings);
-            let _ = AppendMenuW(menu, MF_STRING, ID_TOGGLE, PCWSTR(t.as_ptr()));
-            let _ = AppendMenuW(menu, MF_STRING, ID_SETTINGS, PCWSTR(s.as_ptr()));
-            let hwnd = GetForegroundWindow();
+            for (id, text) in self.menu_items() {
+                let t = wide_z(text);
+                let _ = AppendMenuW(menu, MF_STRING, id as usize, PCWSTR(t.as_ptr()));
+            }
+            // The usual dance so a click elsewhere closes the menu.
+            let _ = SetForegroundWindow(owner);
             let cmd = TrackPopupMenu(
                 menu,
                 TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
                 pt.x,
                 pt.y,
                 Some(0),
-                hwnd,
+                owner,
                 None,
             );
+            let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
             let _ = DestroyMenu(menu);
-            match cmd.0 as usize {
-                ID_TOGGLE => self.host().toggle_mode(),
-                ID_SETTINGS => self.host().open_settings(),
-                _ => {}
-            }
-        }
-        let _ = w!("");
+            cmd.0 as u32
+        };
+        self.run(cmd);
     }
 }
 

@@ -32,6 +32,8 @@ pub mod register;
 #[cfg(windows)]
 mod service;
 #[cfg(windows)]
+pub mod topbar;
+#[cfg(windows)]
 mod util;
 
 #[cfg(windows)]

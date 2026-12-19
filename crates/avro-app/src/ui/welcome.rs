@@ -7,9 +7,9 @@ use iced::widget::{column, container, progress_bar, row, space};
 use iced::{Alignment, Element, Length};
 
 use super::strings as s;
-use super::style::{self, NoticeKind};
+use super::style;
 use super::widgets::{self as w, Ui};
-use super::{App, Message, WELCOME_SENTENCE, Welcome, help, look, practice, typing};
+use super::{App, Message, WELCOME_SENTENCE, Welcome, home, look, practice, switching, typing};
 
 pub fn view(app: &App, welcome: Welcome, ui: Ui) -> Element<'_, Message> {
     let step = welcome.step.min(Welcome::STEPS - 1);
@@ -63,13 +63,15 @@ pub fn view(app: &App, welcome: Welcome, ui: Ui) -> Element<'_, Message> {
         0 => look::language_choices(app, ui),
         1 => look::text_size_choices(app, ui),
         2 => typing::layout_choices(app, ui),
-        3 => column![
-            help::input_method(app, ui),
-            w::card(ui, help::how_to_switch(ui))
+        // One thing at a time: how to switch only once typing is ready, so
+        // the fix-it buttons stay in view until then.
+        3 if matches!(app.im.status, Some(crate::platform::ImStatus::Ready)) => column![
+            home::status_card(app, ui),
+            w::card(ui, switching::view(app, ui))
         ]
         .spacing(ui.gap(20.0))
         .into(),
-        // The note about updates comes first so it is seen before "Finish".
+        3 => home::status_card(app, ui),
         _ => column![
             w::secondary(ui, ui.t(s::WELCOME_FILL_IN), Some(Message::WelcomeFill)),
             practice::practice_box(app, ui),
@@ -78,14 +80,6 @@ pub fn view(app: &App, welcome: Welcome, ui: Ui) -> Element<'_, Message> {
         .into(),
     };
     let mut page = column![w::h1(ui, ui.t(question)), w::muted(ui, desc)].spacing(ui.gap(18.0));
-    if step + 1 == Welcome::STEPS {
-        page = page.push(w::notice(
-            ui,
-            NoticeKind::Info,
-            ui.t(s::WELCOME_UPDATES_NOTE),
-            None,
-        ));
-    }
     if let Some(e) = &app.save_error {
         page = page.push(super::Notice::error(s::SAVE_FAILED, e.clone()).view(ui));
     }

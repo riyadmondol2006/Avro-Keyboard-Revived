@@ -26,11 +26,14 @@ base64 = "0.22"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 # --- user interface (settings window) ---
-iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "thread-pool", "x11", "wayland", "image-without-codecs", "advanced-shaping"] }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "crisp", "web-colors", "thread-pool", "x11", "wayland", "image-without-codecs", "advanced-shaping", "canvas"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.dependencies]
 avro-tsf = { path = "../avro-tsf" }
+
+[build-dependencies]
+embed-resource = "3"
 
 [dev-dependencies]
 # Headless rendering of the settings window for screenshots (see src/ui/snapshots.rs).

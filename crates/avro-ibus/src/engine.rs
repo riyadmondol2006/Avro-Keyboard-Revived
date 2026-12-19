@@ -34,6 +34,8 @@ pub struct Shared {
     watcher: ConfigWatcher,
     altgr_down: bool,
     last_save: Instant,
+    /// When the engine was last told the date (see `refresh_today`).
+    today_checked: Option<Instant>,
 }
 
 pub type SharedRef = Arc<Mutex<Shared>>;
@@ -49,6 +51,7 @@ impl Shared {
             watcher,
             altgr_down: false,
             last_save: Instant::now(),
+            today_checked: None,
         }))
     }
 
@@ -79,6 +82,18 @@ impl Shared {
 
     fn config(&self) -> &Config {
         self.watcher.config()
+    }
+
+    /// Keep the engine's date (for the `tarikh` suggestions) current.
+    /// Looking at the clock once a minute is plenty.
+    fn refresh_today(&mut self) {
+        if self
+            .today_checked
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+        {
+            self.engine.set_today(avro_shared::clock::local_today());
+            self.today_checked = Some(Instant::now());
+        }
     }
 }
 
@@ -213,7 +228,12 @@ fn launch_settings() {
         "/usr/local/bin/avro-keyboard-revived",
     ];
     for c in candidates {
-        if std::process::Command::new(c).spawn().is_ok() {
+        if let Ok(mut child) = std::process::Command::new(c).spawn() {
+            // Wait for it somewhere, or every closed settings window stays
+            // behind as a zombie process until the engine exits.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
             return;
         }
     }
@@ -275,14 +295,30 @@ impl EngineObject {
     async fn drop_composition(&self, em: &SignalEmitter<'_>) {
         let had = {
             let mut s = lock(&self.shared);
+            // The release of Right Alt may go to another window.
+            s.altgr_down = false;
             let had = s.engine.is_composing();
-            s.engine.reset();
+            if s.engine.is_phonetic() {
+                // Like a commit (IBus inserted the preedit): remembers the
+                // suggestion the user picked. The text itself is dropped.
+                let _ = s.engine.flush();
+            } else {
+                s.engine.reset();
+            }
             s.save_choices(false);
             had
         };
         if had {
             render(em, View::default()).await;
         }
+    }
+
+    /// Password and PIN fields: keys go to the application unchanged.
+    fn is_secret_field(&self) -> bool {
+        matches!(
+            self.content_type.0,
+            ibus::INPUT_PURPOSE_PASSWORD | ibus::INPUT_PURPOSE_PIN
+        )
     }
 
     fn handle_key(&self, keyval: u32, state: u32) -> (bool, Option<View>) {
@@ -294,7 +330,15 @@ impl EngineObject {
         if release {
             return (false, None);
         }
+        if self.is_secret_field() {
+            // Bangla in a password would be invisible and impossible to
+            // type again elsewhere. (A word started before the field
+            // became a password field is finished first.)
+            let commit = s.engine.flush();
+            return (false, commit.map(|c| view_of(&s, Some(c))));
+        }
         let key = ibus::key_input(keyval, state, s.altgr_down);
+        s.refresh_today();
 
         // Optional in-engine Bangla/English shortcut.
         let shortcut = s.config().ui.toggle_shortcut.clone();
@@ -316,6 +360,12 @@ impl EngineObject {
                 handled = true;
             } else if was_composing && key.code != KeyCode::Modifier {
                 // Enter, arrows, Tab...: commit the word, swallow the key.
+                // A key the layout does not map that types a character
+                // (number pad with Bangla digits off, `+` on the number pad)
+                // is swallowed too, so its character goes out with the word.
+                if let (Some(c), Some(ch)) = (commit.as_mut(), ibus::keyval_to_char(keyval)) {
+                    c.push(ch);
+                }
                 handled = true;
             }
         }
@@ -404,15 +454,28 @@ impl EngineObject {
                     return;
                 }
                 let commit = s.engine.flush();
-                let mut cfg = s.config().clone();
-                if let Some(id) = name.strip_prefix("layout:") {
-                    cfg.typing.layout = id.to_string();
-                } else {
-                    cfg.typing.suggestions = !cfg.typing.suggestions;
-                }
-                if let Err(e) = cfg.save() {
-                    log::warn!("could not save config: {e}");
-                }
+                // Set what the user saw in the menu, on a fresh copy of the
+                // file: saving our cached copy would undo settings saved
+                // meanwhile by the settings app.
+                let layout = name.strip_prefix("layout:").map(str::to_string);
+                let suggestions = !s.engine.settings().suggestions;
+                let change = move |c: &mut Config| match &layout {
+                    Some(id) => c.typing.layout.clone_from(id),
+                    None => c.typing.suggestions = suggestions,
+                };
+                let typing = match Config::update(&change) {
+                    Ok(saved) => saved.typing,
+                    Err(e) => {
+                        // Damaged or unreadable file: leave it alone, but
+                        // still apply the choice to this session.
+                        log::warn!("could not save the settings: {e}");
+                        let mut cfg = s.config().clone();
+                        cfg.typing = s.engine.settings().clone();
+                        change(&mut cfg);
+                        cfg.typing
+                    }
+                };
+                s.engine.set_settings(typing);
                 s.reload_if_changed();
                 view = Some(view_of(&s, commit));
             }
@@ -447,6 +510,7 @@ impl EngineObject {
     async fn focus_in(&self, #[zbus(signal_emitter)] em: SignalEmitter<'_>) {
         let props = {
             let mut s = lock(&self.shared);
+            s.altgr_down = false;
             s.reload_if_changed();
             ibus::prop_list(&properties(&s))
         };

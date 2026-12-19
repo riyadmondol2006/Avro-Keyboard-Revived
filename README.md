@@ -22,7 +22,7 @@ way millions already do — with **Avro Phonetic** (`amar sonar bangla` →
 
 | Your computer | Download | Then |
 |---|---|---|
-| **Windows 10 / 11** | `…-windows-x64-setup.exe` | Double-click, press **Next** until it finishes. |
+| **Windows 7, 8, 10, 11** (32 & 64-bit) | `…-windows-setup.exe` | Double-click, press **Next** until it finishes. |
 | **Mac** (Apple Silicon & Intel, macOS 11+) | `…-macos-universal.dmg` | Drag the app to **Applications** and open it once. |
 | **Ubuntu / Debian / Mint** | `…_amd64.deb` | Double-click to install. |
 | **Fedora / openSUSE** | `…x86_64.rpm` | Double-click to install. |
@@ -34,7 +34,7 @@ Bangla typing and lets you practise.
 
 **Switch between Bangla and English**
 
-* **Windows:** press **Windows + Space** once to choose *Bangla*, then **F12** (or the অ/A button on the taskbar) switches Bangla ↔ English.
+* **Windows:** click the big **বাংলা / English** button on the floating bar (bottom right, above the clock). It turns on the Bangla keyboard by itself if needed. **F12** also switches. (Or press **Windows + Space**, Windows 7: left **Alt + Shift**, to choose *Bangla* the usual way.)
 * **Mac:** **Control + Space** or the 🌐 Globe key.
 * **Linux (GNOME):** **Super + Space** (IBus).
 
@@ -47,12 +47,15 @@ OpenBangla / iAvro / ibus-avro reports):
 |---|---|
 | Garbled or out-of-order letters in Chrome, Edge, Facebook/Messenger; broken by "keyboard protection" in security software | On Windows it is a real **Text Services Framework input method**, not a keyboard hook. The word being typed is a proper composition; no fake Backspaces are ever sent. |
 | Word "Not Responding" when typing fast, Excel deleting text | Same fix: text is inserted by Windows' own input method framework. |
-| Windows only | **Windows, macOS (native InputMethodKit) and Linux (native IBus engine)** from one Rust code base. |
+| Windows only | **Windows 7–11 (32 & 64-bit), macOS (native InputMethodKit) and Linux (native IBus engine)** from one Rust code base. |
 | Mode switches per window, gets "stuck" in the wrong language | One Bangla/English mode shared by all apps, a big **বাংলা / English** sign when it changes, and an অ/A button on the taskbar. |
+| Hard to see which language is on; switching needs a key you must remember | The classic Top Bar, rebuilt as a **floating bar** (Windows, on by default): one big বাংলা / English button that also turns the Bangla keyboard on, the typing style, settings. Drag it anywhere and it stays there; it never steals the keyboard focus, hides over full-screen videos and games, follows the text size and high-contrast settings, and can be made smaller or hidden. |
 | On Linux, the word vanishes when you click elsewhere; the space ends up before the word | Text is committed on focus loss, and the word and the space are committed together. |
 | Old, tiny, hard-to-read interface | Big, clear windows with a **Bangla interface by default**, adjustable text size, high-contrast mode, a welcome guide, a practice box and a printable cheat sheet. |
 | No updates for years, manual downloads | **Automatic, signed updates** (Ed25519-signed checksums), on by default, can be turned off. |
-| Lost my own autocorrect words after upgrading | Your words live in their own file and are never overwritten. |
+| Lost my own autocorrect words after upgrading | Your words live in their own file and are never overwritten, and **My words** can bring in the words from the original Avro Keyboard on the same PC. |
+| Text from old SutonnyMJ/Bijoy documents shows as `Avwg evsjvq` | **Fix old Bijoy text** turns it into normal Bangla (and back) with paste and copy. |
+| Phone numbers and OTP codes come out as ১২৩ | An option types numbers in English while you type Bangla. |
 
 Everything that made Avro great stays: the same Avro Phonetic rules (ported line by
 line from the original Delphi source), the 160,000-word suggestion dictionary,

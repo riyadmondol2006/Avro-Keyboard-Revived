@@ -74,10 +74,23 @@ pub enum InputMode {
 #[derive(Debug, Default)]
 struct PhoneticState {
     roman: String,
+    /// How many letters each key added to `roman` (the number-pad dot adds
+    /// two: `.` + `` ` ``), so Backspace takes back one key at a time.
+    key_lens: Vec<u8>,
     items: Vec<String>,
     selected: usize,
+    /// The item picked automatically for the current letters. Only a
+    /// different choice is remembered.
+    default_selected: usize,
+    /// Items before this index came from the suggester; the ones after it
+    /// (today's date) are never remembered.
+    suggested: usize,
     suggester: Suggester,
 }
+
+/// Phonetic words that offer today's date as suggestions (তারিখ, আজকের
+/// তারিখ).
+const DATE_WORDS: [&str; 2] = ["tarikh", "ajkertarikh"];
 
 /// The engine. One instance per input context (text field / window).
 #[derive(Debug)]
@@ -88,6 +101,8 @@ pub struct Engine {
     mode: InputMode,
     phonetic: PhoneticState,
     fixed: Option<FixedEngine>,
+    /// The local date `(year, month, day)`, set by the frontend.
+    today: Option<(i32, u32, u32)>,
 }
 
 impl Default for Engine {
@@ -105,6 +120,7 @@ impl Engine {
             mode: InputMode::Bangla,
             phonetic: PhoneticState::default(),
             fixed: None,
+            today: None,
         };
         e.set_settings(settings);
         e
@@ -150,6 +166,14 @@ impl Engine {
 
     pub fn mode(&self) -> InputMode {
         self.mode
+    }
+
+    /// Tell the engine today's local date `(year, month, day)`. Typing
+    /// `tarikh` (or `ajkertarikh`) then also suggests the date in Bangla,
+    /// e.g. "২০ ডিসেম্বর ২০২৬" and "৫ পৌষ ১৪৩৩ বঙ্গাব্দ". `None` turns that
+    /// off. Cheap; frontends call it whenever the date may have changed.
+    pub fn set_today(&mut self, today: Option<(i32, u32, u32)>) {
+        self.today = today;
     }
 
     /// Switch between Bangla and English. Returns text to commit (the word
@@ -224,11 +248,11 @@ impl Engine {
         self.fixed.is_none() && !self.phonetic.roman.is_empty() && self.settings.suggestions
     }
 
-    /// Highlight suggestion `index` (e.g. arrow keys or mouse hover).
+    /// Highlight suggestion `index` (e.g. arrow keys or mouse hover). The
+    /// choice is remembered only if the word is then committed with it.
     pub fn select(&mut self, index: usize) {
         if index < self.phonetic.items.len() {
             self.phonetic.selected = index;
-            self.remember_selection();
         }
     }
 
@@ -246,6 +270,9 @@ impl Engine {
             None => {
                 let t = self.raw_preedit().to_string();
                 let had_word = !self.phonetic.roman.is_empty();
+                if had_word {
+                    self.remember_choice();
+                }
                 self.reset_phonetic();
                 if had_word && !t.is_empty() {
                     Some(t)
@@ -268,8 +295,11 @@ impl Engine {
     fn reset_phonetic(&mut self) {
         let p = &mut self.phonetic;
         p.roman.clear();
+        p.key_lens.clear();
         p.items.clear();
         p.selected = 0;
+        p.default_selected = 0;
+        p.suggested = 0;
         p.suggester.reset();
     }
 
@@ -293,6 +323,15 @@ impl Engine {
         if key.mods.has_shortcut_modifier() {
             // Ctrl+C, Alt+Tab, ... finish the word first.
             return KeyResult::commit_and_pass(self.flush());
+        }
+        if self.settings.english_digits
+            && let Some(digit) = english_digit(key)
+        {
+            // Typed by the engine rather than passed on, so it is "1" even
+            // when the system keyboard underneath is not a US one.
+            let mut text = self.flush().unwrap_or_default();
+            text.push(digit);
+            return KeyResult::commit_and_consume(Some(text));
         }
         let composing = self.is_composing();
         match code {
@@ -340,7 +379,12 @@ impl Engine {
                 if !composing {
                     return KeyResult::pass();
                 }
-                self.phonetic.roman.pop();
+                // Take back the whole key: one Backspace after the number-pad
+                // dot (typed as ".`") must not leave "." alone, which is a dari.
+                let n = self.phonetic.key_lens.pop().unwrap_or(1);
+                for _ in 0..n {
+                    self.phonetic.roman.pop();
+                }
                 if self.phonetic.roman.is_empty() {
                     self.reset_phonetic();
                 } else {
@@ -380,6 +424,8 @@ impl Engine {
             },
         };
         self.phonetic.roman.push_str(&text);
+        let n = text.chars().count().min(u8::MAX.into()) as u8;
+        self.phonetic.key_lens.push(n);
         self.update_phonetic();
         KeyResult::consumed()
     }
@@ -427,6 +473,22 @@ impl Engine {
             .suggest(&p.roman, &self.settings, &self.autocorrect, &self.memory);
         p.items = s.items;
         p.selected = s.selected;
+        p.default_selected = s.selected;
+        p.suggested = p.items.len();
+        if let Some((y, m, d)) = self.today
+            && self.settings.suggestions
+            && DATE_WORDS.contains(&p.roman.as_str())
+        {
+            // After the words, so তারিখ stays the default.
+            for date in [
+                crate::date::gregorian_bangla(y, m, d),
+                crate::date::bangabda(y, m, d),
+            ] {
+                if !date.is_empty() && !p.items.contains(&date) {
+                    p.items.push(date);
+                }
+            }
+        }
     }
 
     fn move_selection(&mut self, delta: isize) {
@@ -436,20 +498,58 @@ impl Engine {
         }
         let i = (self.phonetic.selected as isize + delta).rem_euclid(n);
         self.phonetic.selected = i as usize;
-        self.remember_selection();
     }
 
-    fn remember_selection(&mut self) {
+    /// The word is being committed: remember the suggestion if the user
+    /// picked another one than the automatic choice. Browsing the list and
+    /// then typing on does not count (the next letter picks again).
+    fn remember_choice(&mut self) {
         if !self.settings.remember_choices || self.fixed.is_some() {
             return;
         }
-        let (_, mid, _) = crate::suggest::cut_text(&self.phonetic.roman);
-        if let Some(item) = self.phonetic.items.get(self.phonetic.selected).cloned()
-            && !mid.trim().is_empty()
-        {
+        let p = &self.phonetic;
+        if p.selected >= p.suggested {
+            // Today's date: tomorrow it would be wrong.
+            return;
+        }
+        let (Some(item), Some(default)) =
+            (p.items.get(p.selected), p.items.get(p.default_selected))
+        else {
+            return;
+        };
+        if item == default {
+            return;
+        }
+        let (_, mid, _) = crate::suggest::cut_text(&p.roman);
+        if !mid.trim().is_empty() {
+            let item = item.clone();
             self.memory.set(&mid, &item);
         }
     }
+}
+
+/// The English digit a digit key types with the "English digits" option:
+/// the top row without Shift or AltGr (those keep their symbols), and the
+/// number pad.
+fn english_digit(key: &KeyInput) -> Option<char> {
+    use KeyCode::*;
+    if key.mods.shift || key.mods.altgr {
+        return None;
+    }
+    let n = match key.code {
+        Digit0 | Numpad0 => 0,
+        Digit1 | Numpad1 => 1,
+        Digit2 | Numpad2 => 2,
+        Digit3 | Numpad3 => 3,
+        Digit4 | Numpad4 => 4,
+        Digit5 | Numpad5 => 5,
+        Digit6 | Numpad6 => 6,
+        Digit7 | Numpad7 => 7,
+        Digit8 | Numpad8 => 8,
+        Digit9 | Numpad9 => 9,
+        _ => return None,
+    };
+    Some(char::from(b'0' + n))
 }
 
 #[cfg(test)]
@@ -507,8 +607,69 @@ mod tests {
         let first = e.preedit();
         assert!(e.candidates().len() > 1);
         assert!(e.process_key(&KeyInput::plain(KeyCode::Down)).handled);
-        assert_ne!(e.preedit(), first);
-        assert!(e.memory().get("kemon").is_some());
+        let chosen = e.preedit();
+        assert_ne!(chosen, first);
+        // Remembered when the word is committed with it.
+        assert!(e.memory().get("kemon").is_none());
+        let r = e.process_key(&KeyInput::plain(KeyCode::Space));
+        assert_eq!(r.commit.as_deref(), Some(chosen.as_str()));
+        assert_eq!(e.memory().get("kemon"), Some(chosen.as_str()));
+    }
+
+    #[test]
+    fn browsing_suggestions_is_not_a_choice() {
+        // kemo, Down, then n + Space: the user typed on, so neither the
+        // browsed কেমও nor the automatic কেমন is remembered.
+        let mut e = Engine::default();
+        for c in [KeyCode::K, KeyCode::E, KeyCode::M, KeyCode::O] {
+            e.process_key(&KeyInput::plain(c));
+        }
+        e.process_key(&KeyInput::plain(KeyCode::Down));
+        e.process_key(&KeyInput::plain(KeyCode::N));
+        let r = e.process_key(&KeyInput::plain(KeyCode::Space));
+        assert_eq!(r.commit.as_deref(), Some("কেমন"));
+        assert_eq!(e.memory().get("kemo"), None);
+        assert_eq!(e.memory().get("kemon"), None);
+        assert!(!e.memory().is_dirty());
+
+        // Going back to the automatic choice before committing: nothing new.
+        for c in [KeyCode::K, KeyCode::E, KeyCode::M, KeyCode::O, KeyCode::N] {
+            e.process_key(&KeyInput::plain(c));
+        }
+        e.process_key(&KeyInput::plain(KeyCode::Down));
+        e.process_key(&KeyInput::plain(KeyCode::Up));
+        e.process_key(&KeyInput::plain(KeyCode::Space));
+        assert!(!e.memory().is_dirty());
+
+        // A click on a suggestion is a choice.
+        for c in [KeyCode::K, KeyCode::E, KeyCode::M, KeyCode::O, KeyCode::N] {
+            e.process_key(&KeyInput::plain(c));
+        }
+        let other = e.candidates()[e.selected() + 1].clone();
+        assert_eq!(e.commit_candidate(e.selected() + 1), Some(other.clone()));
+        assert_eq!(e.memory().get("kemon"), Some(other.as_str()));
+    }
+
+    #[test]
+    fn backspace_after_numpad_dot() {
+        // Number-pad 1 . gives "১."; one Backspace must give "১", not the
+        // dari "১।".
+        let mut e = Engine::default();
+        e.process_key(&KeyInput::plain(KeyCode::Numpad1));
+        e.process_key(&KeyInput::plain(KeyCode::NumpadDecimal));
+        assert_eq!(e.preedit(), "১.");
+        e.process_key(&KeyInput::plain(KeyCode::Backspace));
+        assert_eq!(e.preedit(), "১");
+        assert_eq!(e.roman(), "1");
+        // Shift+\ types a dot the same way.
+        e.process_key(&KeyInput::shifted(KeyCode::Backslash));
+        assert_eq!(e.preedit(), "১.");
+        e.process_key(&KeyInput::plain(KeyCode::Backspace));
+        assert_eq!(e.preedit(), "১");
+        // Plain letters still go one at a time.
+        e.process_key(&KeyInput::plain(KeyCode::K));
+        e.process_key(&KeyInput::plain(KeyCode::Backspace));
+        assert_eq!(e.roman(), "1");
     }
 
     #[test]
@@ -524,6 +685,107 @@ mod tests {
         ));
         assert!(!r.handled);
         assert_eq!(r.commit.as_deref(), Some("আ"));
+    }
+
+    #[test]
+    fn english_digits_option() {
+        let on = EngineSettings {
+            english_digits: true,
+            ..Default::default()
+        };
+        // Phonetic: a phone number, and a digit right after a word.
+        let mut e = Engine::new(on.clone());
+        assert_eq!(e.type_text("ami 01712-345678"), "আমি 01712-345678");
+        assert_eq!(e.type_text("ami2"), "আমি2");
+        for c in [KeyCode::A, KeyCode::M, KeyCode::I] {
+            e.process_key(&KeyInput::plain(c));
+        }
+        assert_eq!(
+            e.process_key(&KeyInput::plain(KeyCode::Numpad5)),
+            KeyResult::commit_and_consume(Some("আমি5".into()))
+        );
+        assert!(!e.is_composing());
+        // Shift+digit keeps its symbol.
+        assert_eq!(e.type_text("1!"), "1!");
+
+        // Fixed layout: top row and number pad (Bangla number pad on).
+        let mut e = Engine::new(EngineSettings {
+            layout: "probhat".into(),
+            ..on.clone()
+        });
+        e.process_key(&KeyInput::plain(KeyCode::K));
+        assert_eq!(
+            e.process_key(&KeyInput::plain(KeyCode::Digit1)),
+            KeyResult::commit_and_consume(Some("ক1".into()))
+        );
+        assert_eq!(
+            e.process_key(&KeyInput::plain(KeyCode::Numpad2)),
+            KeyResult::commit_and_consume(Some("2".into()))
+        );
+        assert_eq!(e.type_text("1"), "1");
+        // AltGr+1 still types the layout's character.
+        let altgr = KeyInput::new(
+            KeyCode::Digit1,
+            Modifiers {
+                altgr: true,
+                ..Default::default()
+            },
+        );
+        assert!(e.process_key(&altgr).handled);
+        assert_eq!(e.flush().as_deref(), Some("৴"));
+
+        // Off (the default): Bangla digits as before.
+        let mut e = Engine::default();
+        assert_eq!(e.type_text("01712"), "০১৭১২");
+        let mut e = Engine::new(EngineSettings {
+            layout: "probhat".into(),
+            ..Default::default()
+        });
+        assert_eq!(e.type_text("1"), "১");
+    }
+
+    #[test]
+    fn todays_date_suggestions() {
+        let mut e = Engine::default();
+        e.set_today(Some((2026, 12, 20)));
+        let type_word = |e: &mut Engine, w: &str| {
+            for c in w.chars() {
+                let (code, _) = crate::keys::key_for_us_char(c).unwrap();
+                e.process_key(&KeyInput::plain(code));
+            }
+        };
+        type_word(&mut e, "tarikh");
+        assert_eq!(e.preedit(), "তারিখ");
+        let n = e.candidates().len();
+        assert_eq!(
+            &e.candidates()[n - 2..],
+            ["২০ ডিসেম্বর ২০২৬", "৫ পৌষ ১৪৩৩ বঙ্গাব্দ"]
+        );
+        // Picking the date commits it but does not remember it.
+        assert_eq!(
+            e.commit_candidate(n - 1).as_deref(),
+            Some("৫ পৌষ ১৪৩৩ বঙ্গাব্দ")
+        );
+        assert_eq!(e.memory().get("tarikh"), None);
+
+        type_word(&mut e, "ajkertarikh");
+        assert!(e.candidates().iter().any(|c| c == "২০ ডিসেম্বর ২০২৬"));
+        e.reset();
+        // Other words, no date, or suggestions off: nothing extra.
+        type_word(&mut e, "tari");
+        assert!(!e.candidates().iter().any(|c| c.contains("২০২৬")));
+        e.reset();
+        e.set_today(None);
+        type_word(&mut e, "tarikh");
+        assert!(!e.candidates().iter().any(|c| c.contains("২০২৬")));
+        e.reset();
+        e.set_settings(EngineSettings {
+            suggestions: false,
+            ..Default::default()
+        });
+        e.set_today(Some((2026, 12, 20)));
+        type_word(&mut e, "tarikh");
+        assert_eq!(e.candidates(), ["তারিখ"]);
     }
 
     #[test]

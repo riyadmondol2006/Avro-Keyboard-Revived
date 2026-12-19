@@ -20,3 +20,4 @@
 *.pem
 /.signing/
 crates/avro-tsf/resources/*.generated.rc
+crates/avro-app/resources/*.generated.rc

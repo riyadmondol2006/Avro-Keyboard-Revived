@@ -1,5 +1,5 @@
-//! Updates page: automatic updates switch, "Check now", install with a
-//! progress bar.
+//! "About and updates" (part of the help page): the version, the automatic
+//! updates switch, "Check now", install with a progress bar.
 
 use iced::widget::{column, progress_bar};
 use iced::{Element, Length};
@@ -29,11 +29,11 @@ pub fn short_notes(notes: &str, max_lines: usize) -> String {
     out
 }
 
-pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
+pub fn section(app: &App, ui: Ui) -> Element<'_, Message> {
     let (title, desc) = Flag::AutoUpdate.texts();
     let version = ui.num(avro_shared::VERSION);
     let mut col = column![
-        w::h1(ui, ui.t(s::NAV_UPDATES)),
+        w::h2(ui, ui.t(s::ABOUT_HEADING)),
         w::body(ui, ui.fill(s::UPDATES_VERSION, &[&version])),
         w::toggle(
             ui,
@@ -129,7 +129,7 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
             ));
         }
     }
-    col = col.push(w::card(ui, check));
+    col = col.push(check);
     col.into()
 }
 
@@ -139,7 +139,13 @@ fn release_info<'a>(ui: Ui, release: &Release) -> Element<'a, Message> {
         w::bold(ui.fill(s::UPDATES_AVAILABLE, &[&version]), ui.body() * 1.1).color(ui.c.text)
     ]
     .spacing(ui.gap(8.0));
-    let notes = short_notes(&release.notes, 12);
+    // The release notes are written in English: in the Bangla window the
+    // version number and the release-page link say enough.
+    let notes = if ui.lang == avro_shared::UiLanguage::English {
+        short_notes(&release.notes, 12)
+    } else {
+        String::new()
+    };
     if !notes.is_empty() {
         col = col.push(w::bold(ui.t(s::UPDATES_WHATS_NEW), ui.body()).color(ui.c.text));
         col = col.push(w::muted(ui, notes));

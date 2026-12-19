@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Read-only token: CI only builds and tests.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -23,11 +27,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
         with:
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -39,9 +43,9 @@ jobs:
     name: Linux IBus integration
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install IBus
         run: |
           sudo apt-get update
@@ -52,28 +56,68 @@ jobs:
         run: tests/ibus/run.sh target/debug/ibus-engine-avro-revived
 
   windows-tsf:
-    name: Windows input method (end-to-end)
+    name: Windows input method (Windows 7 build, end-to-end)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Build text service
-        run: cargo build --release -p avro-tsf --lib --example e2e_notepad
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master branch
+        with:
+          toolchain: nightly-2026-12-10
+          components: rust-src
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build text service and settings app for Windows 7+
+        shell: pwsh
+        run: |
+          cargo +nightly-2026-12-10 build --release -Z build-std --target x86_64-win7-windows-msvc -p avro-tsf --lib --example e2e_notepad --example e2e_topbar --example switch_probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +nightly-2026-12-10 build --release -Z build-std --target i686-win7-windows-msvc -p avro-tsf -p avro-app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +nightly-2026-12-10 build --release -Z build-std --target x86_64-win7-windows-msvc -p avro-app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check Windows 7 compatibility
+        shell: pwsh
+        run: |
+          $files = @(
+            "target\x86_64-win7-windows-msvc\release\avro_tsf.dll",
+            "target\x86_64-win7-windows-msvc\release\avro-keyboard-revived.exe",
+            "target\i686-win7-windows-msvc\release\avro_tsf.dll",
+            "target\i686-win7-windows-msvc\release\avro-keyboard-revived.exe")
+          python packaging\windows\check-imports.py "C:\Program Files\LLVM\bin\llvm-readobj.exe" $files
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Register
         shell: pwsh
         run: |
-          $dll = "$PWD\target\release\avro_tsf.dll"
-          $readobj = "C:\Program Files\LLVM\bin\llvm-readobj.exe"
-          if (Test-Path $readobj) { & $readobj --coff-imports $dll | Select-String "Name: .*\.dll" }
-          try { [System.Runtime.InteropServices.NativeLibrary]::Load($dll) | Out-Null; "LoadLibrary OK" } catch { "LoadLibrary failed: $($_.Exception.Message)" }
+          $dll = "$PWD\target\x86_64-win7-windows-msvc\release\avro_tsf.dll"
           $p = Start-Process regsvr32.exe -ArgumentList '/s', "`"$dll`"" -Wait -PassThru
           "regsvr32 exit code: $($p.ExitCode)"
           reg query "HKLM\SOFTWARE\Classes\CLSID\{68624540-4290-49B7-88B0-4053F4276758}\InprocServer32"
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
       - name: Type in Notepad
-        run: target\release\examples\e2e_notepad.exe
-      - name: Text service log
+        run: target\x86_64-win7-windows-msvc\release\examples\e2e_notepad.exe
+      - name: Which keyboard switch works here (diagnostic)
+        continue-on-error: true
+        run: target\x86_64-win7-windows-msvc\release\examples\switch_probe.exe
+      - name: Floating bar (one click switches; memory and CPU)
+        shell: pwsh
+        run: |
+          $exe = "$PWD\target\x86_64-win7-windows-msvc\release\avro-keyboard-revived.exe"
+          target\x86_64-win7-windows-msvc\release\examples\e2e_topbar.exe $exe
+          $code = $LASTEXITCODE
+          $p = Get-Process avro-keyboard-revived -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($p) {
+            $cpu = $p.CPU
+            Start-Sleep -Seconds 20
+            $p.Refresh()
+            "floating bar: working set {0:N1} MB, private memory {1:N1} MB, CPU time used in 20 s idle: {2:N3} s" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), ($p.CPU - $cpu)
+            Stop-Process -Id $p.Id
+          } else {
+            "the floating bar is not running"
+            $code = 1
+          }
+          exit $code
+      - name: Text service and floating bar logs
         if: always()
         shell: pwsh
-        run: Get-Content "$env:APPDATA\Avro Keyboard Revived\logs\windows-tsf.log" -ErrorAction SilentlyContinue
+        run: |
+          Get-Content "$env:APPDATA\Avro Keyboard Revived\logs\windows-tsf.log" -ErrorAction SilentlyContinue
+          Get-Content "$env:APPDATA\Avro Keyboard Revived\logs\topbar.log" -ErrorAction SilentlyContinue

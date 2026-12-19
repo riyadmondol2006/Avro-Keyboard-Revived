@@ -2,12 +2,13 @@
 //! identity, where files live, the configuration file, the user's own
 //! autocorrect words and remembered suggestion choices, and a tiny logger.
 
+pub mod clock;
 pub mod config;
 pub mod logging;
 pub mod paths;
 pub mod userdata;
 
-pub use config::{Config, TextSize, UiLanguage, UiSettings, UpdateSettings};
+pub use config::{Config, ConfigError, TextSize, UiLanguage, UiSettings, UpdateSettings};
 
 /// Human readable product name.
 pub const APP_NAME: &str = "Avro Keyboard Revived";

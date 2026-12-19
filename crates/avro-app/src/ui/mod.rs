@@ -1,16 +1,22 @@
 //! The settings window: a welcome guide on first run, then six big pages
-//! (practice, typing style, my words, look, updates, help).
+//! that are always in the same order (home, learn to type, typing style,
+//! my words, look, help).
 //!
 //! Every change is saved immediately (the input methods watch the config
 //! file). Anything slow (file writes, network, system commands) runs off
 //! the UI thread and reports back with a [`Message`].
 
 mod cheatsheet;
+mod convert;
 mod help;
+mod home;
+mod icons;
+mod lessons;
 mod look;
 mod practice;
 mod strings;
 mod style;
+mod switching;
 mod system;
 mod typing;
 mod updates;
@@ -22,7 +28,9 @@ mod words;
 mod snapshots;
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use avro_core::autocorrect::AutoCorrect;
 use avro_core::fixed::{self, FixedLayout};
@@ -31,27 +39,45 @@ use avro_core::phonetic::{self, ParserOptions};
 use avro_core::suggest::ChoiceMemory;
 use avro_core::{Engine, EngineSettings};
 use avro_shared::{Config, TextSize, UiLanguage, paths, userdata};
-use iced::widget::{button, column, container, image, row, space};
-use iced::{Alignment, Element, Length, Padding, Size, Task, window};
+use iced::widget::{Id, button, column, container, image, operation, row, space};
+use iced::{Alignment, Element, Length, Padding, Size, Subscription, Task, window};
 
 use crate::platform::{self, ImStatus};
 use crate::updater::{self, Check, Installed, Release};
 
+use icons::Glyph;
 use strings::{self as s, T};
 use style::{Colors, NoticeKind};
 use widgets::Ui;
 
-const ICON_PNG: &[u8] = include_bytes!("../../assets/icon-256.png");
+/// The logo, 128 px (window icon and the header of the window).
+const ICON_PNG: &[u8] = include_bytes!("../../assets/icon-128.png");
 
 /// Sentence suggested in the welcome guide's practice step.
 const WELCOME_SENTENCE: &str = "ami banglay likhte pari";
 
+/// Text boxes that get the keyboard focus when their page opens.
+const LESSON_INPUT: Id = Id::new("lesson-input");
+const PRACTICE_INPUT: Id = Id::new("practice-input");
+
+/// Default window size. Fits old 1024 × 768 and 1366 × 768 screens with
+/// the taskbar and the title bar (Windows 7 included); bigger screens can
+/// maximise it.
+const WINDOW_SIZE: Size = Size::new(1000.0, 680.0);
+const WINDOW_MIN_SIZE: Size = Size::new(720.0, 500.0);
+
+/// When `run` started, to log how long the first frame took.
+static STARTED: OnceLock<Instant> = OnceLock::new();
+static FIRST_VIEW_LOGGED: AtomicBool = AtomicBool::new(false);
+
 /// Open the settings window (blocks until it is closed).
 pub fn run() {
+    STARTED.get_or_init(Instant::now);
     #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut settings = window::Settings {
-        size: Size::new(1100.0, 780.0),
-        min_size: Some(Size::new(640.0, 480.0)),
+        size: WINDOW_SIZE,
+        min_size: Some(WINDOW_MIN_SIZE),
+        position: window::Position::Centered,
         // The icon is set once the window is open (see `Message::WindowOpened`):
         // iced logs the initial window attributes, and an icon there would
         // write its 256 KB of pixels into the log file on every start.
@@ -63,7 +89,7 @@ pub fn run() {
     }
     let mut app = iced::application(App::boot, App::update, App::view)
         .title(avro_shared::APP_NAME)
-        .subscription(|_: &App| window::open_events().map(Message::WindowOpened))
+        .subscription(App::subscription)
         .theme(|app: &App| app.colors().theme())
         .window(settings)
         .default_font(widgets::LATIN)
@@ -105,35 +131,58 @@ fn window_icon() -> Option<window::Icon> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
+    Home,
     Practice,
     Typing,
     Words,
     Look,
-    Updates,
     Help,
+    /// "Fix old Bijoy text" (opened from Home and Help; not in the
+    /// sidebar, which keeps six items).
+    Convert,
 }
 
 impl Page {
-    /// Always the same order, Help last.
+    /// Always the same order: Home first, Help last.
     pub const ALL: [Page; 6] = [
+        Page::Home,
         Page::Practice,
         Page::Typing,
         Page::Words,
         Page::Look,
-        Page::Updates,
         Page::Help,
     ];
 
     pub fn title(self) -> T {
         match self {
+            Page::Home => s::NAV_HOME,
             Page::Practice => s::NAV_PRACTICE,
             Page::Typing => s::NAV_TYPING,
             Page::Words => s::NAV_WORDS,
             Page::Look => s::NAV_LOOK,
-            Page::Updates => s::NAV_UPDATES,
             Page::Help => s::NAV_HELP,
+            Page::Convert => s::CONVERT_TITLE,
         }
     }
+
+    pub fn glyph(self) -> Glyph {
+        match self {
+            Page::Home => Glyph::Home,
+            Page::Practice => Glyph::Learn,
+            Page::Typing => Glyph::Keyboard,
+            Page::Words => Glyph::Words,
+            Page::Look => Glyph::Look,
+            Page::Help => Glyph::Help,
+            Page::Convert => Glyph::Words,
+        }
+    }
+}
+
+/// The two halves of the "learn to type" page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LearnMode {
+    Lessons,
+    Free,
 }
 
 /// Every on/off setting the window can change.
@@ -156,6 +205,9 @@ pub enum Flag {
     HighContrast,
     ModeBanner,
     TypedLetters,
+    TopBar,
+    StartWithWindows,
+    EnglishDigits,
     AutoUpdate,
 }
 
@@ -180,6 +232,9 @@ macro_rules! flag_field {
             Flag::HighContrast => $($r)+.ui.high_contrast,
             Flag::ModeBanner => $($r)+.ui.show_mode_banner,
             Flag::TypedLetters => $($r)+.ui.show_typed_letters,
+            Flag::TopBar => $($r)+.ui.show_top_bar,
+            Flag::EnglishDigits => $($r)+.typing.english_digits,
+            Flag::StartWithWindows => $($r)+.ui.start_with_windows,
             Flag::AutoUpdate => $($r)+.updates.automatic,
         }
     };
@@ -198,7 +253,12 @@ impl Flag {
     fn affects_typing(self) -> bool {
         !matches!(
             self,
-            Flag::HighContrast | Flag::ModeBanner | Flag::TypedLetters | Flag::AutoUpdate
+            Flag::HighContrast
+                | Flag::ModeBanner
+                | Flag::TypedLetters
+                | Flag::TopBar
+                | Flag::StartWithWindows
+                | Flag::AutoUpdate
         )
     }
 
@@ -221,6 +281,9 @@ impl Flag {
             Flag::HighContrast => (s::OPT_HIGH_CONTRAST, s::OPT_HIGH_CONTRAST_DESC),
             Flag::ModeBanner => (s::OPT_BANNER, s::OPT_BANNER_DESC),
             Flag::TypedLetters => (s::OPT_TYPED_LETTERS, s::OPT_TYPED_LETTERS_DESC),
+            Flag::TopBar => (s::OPT_TOP_BAR, s::OPT_TOP_BAR_DESC),
+            Flag::EnglishDigits => (s::OPT_ENGLISH_DIGITS, s::OPT_ENGLISH_DIGITS_DESC),
+            Flag::StartWithWindows => (s::OPT_START_WITH_WINDOWS, s::OPT_START_WITH_WINDOWS_DESC),
             Flag::AutoUpdate => (s::OPT_AUTO_UPDATE, s::OPT_AUTO_UPDATE_DESC),
         }
     }
@@ -233,6 +296,49 @@ pub fn text_size_name(size: TextSize) -> T {
         TextSize::ExtraLarge => s::SIZE_EXTRA_LARGE,
         TextSize::Huge => s::SIZE_HUGE,
     }
+}
+
+/// Save this window's settings. Values that other programs own (where
+/// the floating bar was dragged, its size, the time of the last update
+/// check) are taken from the file, so this window never writes back an old
+/// copy of them.
+fn save_merged(mut mine: Config) -> Result<(), String> {
+    if let Ok(disk) = Config::try_load() {
+        mine.ui.top_bar_position = disk.ui.top_bar_position;
+        mine.ui.top_bar_compact = disk.ui.top_bar_compact;
+        mine.ui.top_bar_hint_shown = disk.ui.top_bar_hint_shown;
+        mine.updates.last_check = mine.updates.last_check.max(disk.updates.last_check);
+    }
+    mine.save().map_err(|e| e.to_string())
+}
+
+/// Fires when the settings file changes on disk (the floating bar moves or
+/// changes something while this window is open). A plain thread looks at
+/// the file's time every two seconds: the thread-pool executor has no
+/// timers, and this costs nothing measurable.
+fn config_file_changes() -> impl iced::futures::Stream<Item = Message> {
+    iced::stream::channel(1, async |output| {
+        std::thread::Builder::new()
+            .name("settings-file-watch".into())
+            .spawn(move || {
+                let mut output = output;
+                let mut last = Config::modified();
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    let now = Config::modified();
+                    if now != last {
+                        last = now;
+                        if output.try_send(Message::ConfigFileChanged).is_err()
+                            && output.is_closed()
+                        {
+                            return;
+                        }
+                    }
+                }
+            })
+            .ok();
+        std::future::pending::<()>().await;
+    })
 }
 
 pub fn parser_options(t: &EngineSettings) -> ParserOptions {
@@ -306,15 +412,152 @@ impl Notice {
 
 // ---------------------------------------------------------------- state
 
-/// Practice box: English letters in, Bangla out.
-struct Practice {
-    input: String,
-    output: String,
-    copied: bool,
+/// English letters in, Bangla out, the way the keyboard types them.
+struct Converter {
     engine: Engine,
     /// Converted words. Words are independent (Space finishes a word), so
     /// only the word being typed has to be converted on each key press.
     cache: HashMap<String, String>,
+}
+
+impl Converter {
+    /// More distinct words than anyone types in a practice session; the
+    /// cache starts over when it is reached, so it cannot grow forever.
+    const MAX_CACHED: usize = 4000;
+
+    fn new(engine: Engine) -> Self {
+        Self {
+            engine,
+            cache: HashMap::new(),
+        }
+    }
+
+    fn convert(&mut self, input: &str) -> String {
+        if self.cache.len() > Self::MAX_CACHED {
+            self.cache.clear();
+        }
+        let mut out = String::with_capacity(input.len() * 3);
+        let mut word = String::new();
+        for c in input.chars() {
+            if c.is_whitespace() {
+                self.flush_word(&mut word, &mut out);
+                out.push(c);
+            } else {
+                word.push(c);
+            }
+        }
+        self.flush_word(&mut word, &mut out);
+        out
+    }
+
+    /// The suggestion list for one word, without the English word itself.
+    fn candidates(&mut self, word: &str) -> Vec<String> {
+        self.engine.reset();
+        for c in word.chars() {
+            if let Some((code, shift)) = key_for_us_char(c) {
+                self.engine.process_key(&KeyInput::new(
+                    code,
+                    Modifiers {
+                        shift,
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+        let list = self
+            .engine
+            .candidates()
+            .iter()
+            .filter(|w| !w.is_ascii())
+            .take(5)
+            .cloned()
+            .collect();
+        self.engine.reset();
+        list
+    }
+
+    fn flush_word(&mut self, word: &mut String, out: &mut String) {
+        if word.is_empty() {
+            return;
+        }
+        match self.cache.get(word.as_str()) {
+            Some(b) => out.push_str(b),
+            None => {
+                self.engine.reset();
+                let b = self.engine.type_text(word);
+                out.push_str(&b);
+                self.cache.insert(std::mem::take(word), b);
+            }
+        }
+        word.clear();
+    }
+}
+
+/// Free practice box: English letters in, Bangla out.
+struct Practice {
+    input: String,
+    output: String,
+    copied: bool,
+    conv: Converter,
+}
+
+/// The guided lessons. The converter uses the default settings (plain
+/// Avro Phonetic), so the lessons always behave as written.
+struct Lessons {
+    index: usize,
+    input: String,
+    output: String,
+    /// Suggestions for the word being typed (lessons that teach the list).
+    choices: Vec<String>,
+    /// Made on the first key press, not at startup.
+    conv: Option<Converter>,
+}
+
+impl Lessons {
+    fn new() -> Self {
+        Self {
+            index: 0,
+            input: String::new(),
+            output: String::new(),
+            choices: Vec::new(),
+            conv: None,
+        }
+    }
+
+    fn set_input(&mut self, input: String) {
+        let conv = self
+            .conv
+            .get_or_insert_with(|| Converter::new(Engine::default()));
+        self.output = conv.convert(&input);
+        let pick = lessons::LESSONS[self.index.min(lessons::LESSONS.len() - 1)].pick;
+        self.choices = match input.split_whitespace().last() {
+            Some(word) if pick && !input.ends_with(char::is_whitespace) => conv.candidates(word),
+            _ => Vec::new(),
+        };
+        self.input = input;
+    }
+
+    /// The learner clicked a word in the suggestion list: it replaces the
+    /// word being typed.
+    fn pick(&mut self, word: String) {
+        let keep = self
+            .output
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace())
+            .map(|(i, c)| i + c.len_utf8())
+            .unwrap_or(0);
+        self.output.truncate(keep);
+        self.output.push_str(&word);
+        self.choices.clear();
+    }
+
+    fn go(&mut self, index: usize) {
+        self.index = index.min(lessons::LESSONS.len() - 1);
+        self.input.clear();
+        self.output.clear();
+        self.choices.clear();
+    }
 }
 
 impl Practice {
@@ -323,8 +566,7 @@ impl Practice {
             input: String::new(),
             output: String::new(),
             copied: false,
-            engine: Engine::default(),
-            cache: HashMap::new(),
+            conv: Converter::new(Engine::default()),
         }
     }
 
@@ -340,49 +582,14 @@ impl Practice {
         let mut engine = Engine::new(settings);
         engine.set_autocorrect(autocorrect);
         engine.set_memory(memory);
-        self.engine = engine;
-        self.cache.clear();
-        self.convert();
+        self.conv = Converter::new(engine);
+        self.output = self.conv.convert(&self.input);
     }
 
     fn set_input(&mut self, input: String) {
+        self.output = self.conv.convert(&input);
         self.input = input;
         self.copied = false;
-        self.convert();
-    }
-
-    fn convert(&mut self) {
-        let input = std::mem::take(&mut self.input);
-        let mut out = String::with_capacity(input.len() * 3);
-        let mut word = String::new();
-        for c in input.chars() {
-            if c.is_whitespace() {
-                self.flush_word(&mut word, &mut out);
-                out.push(c);
-            } else {
-                word.push(c);
-            }
-        }
-        self.flush_word(&mut word, &mut out);
-        self.input = input;
-        self.output = out;
-    }
-
-    fn flush_word(&mut self, word: &mut String, out: &mut String) {
-        if word.is_empty() {
-            return;
-        }
-        let bangla = match self.cache.get(word.as_str()) {
-            Some(b) => b.clone(),
-            None => {
-                self.engine.reset();
-                let b = self.engine.type_text(word);
-                self.cache.insert(word.clone(), b.clone());
-                b
-            }
-        };
-        out.push_str(&bangla);
-        word.clear();
     }
 }
 
@@ -438,11 +645,20 @@ pub struct App {
     page: Page,
     welcome: Option<Welcome>,
     save_error: Option<String>,
-    logo: Option<image::Handle>,
+    logo: image::Handle,
     io: system::Worker,
     layouts: Vec<Arc<FixedLayout>>,
+    /// Pictures of the fixed keyboards (still compressed; see `typing.rs`).
+    pictures: Vec<(&'static str, image::Handle)>,
+    learn_mode: LearnMode,
+    lessons: Lessons,
     practice: Practice,
     advanced_open: bool,
+    confirm_restore: bool,
+    /// Asking before turning on Bijoy (ANSI) output.
+    confirm_bijoy: bool,
+    /// The fixed keyboards are listed on the typing page.
+    show_fixed: bool,
     typing_restored: bool,
     words: Words,
     update: UpdateState,
@@ -451,6 +667,16 @@ pub struct App {
     help_notice: Option<Notice>,
     /// Suggestions for "ami", shown in the text size preview.
     preview_candidates: Vec<String>,
+    /// Settings writes not finished yet (while > 0, a change of the file
+    /// on disk is our own).
+    saves_in_flight: std::cell::Cell<u32>,
+    convert: convert::Convert,
+    /// Where the original Avro Keyboard keeps the user's words (Windows).
+    original_avro: Option<std::path::PathBuf>,
+    importing: bool,
+    import_notice: Option<Notice>,
+    /// The settings file was damaged and set aside (shown on Home).
+    config_notice: Option<Notice>,
 }
 
 #[derive(Debug, Clone)]
@@ -462,6 +688,10 @@ pub enum InstallEvent {
 #[derive(Debug, Clone)]
 pub enum Message {
     WindowOpened(window::Id),
+    WindowFocused,
+    /// Another program (the floating bar, the input method) changed the
+    /// settings file.
+    ConfigFileChanged,
     Nav(Page),
     Toggle(Flag),
     SetLayout(String),
@@ -469,8 +699,27 @@ pub enum Message {
     SetLanguage(UiLanguage),
     SetTextSize(TextSize),
     ToggleAdvanced,
+    RestoreAsk,
+    RestoreCancel,
+    BijoyAsk,
+    BijoyCancel,
+    ShowFixedLayouts,
     RestoreTypingDefaults,
     Saved(Result<(), String>),
+
+    LearnMode(LearnMode),
+    LessonInput(String),
+    LessonPick(String),
+    LessonGo(usize),
+
+    ConvertEdit(iced::widget::text_editor::Action),
+    ConvertPaste,
+    ConvertPasted(Option<String>),
+    ConvertClear,
+    ConvertDirection(bool),
+    ConvertCopy,
+    ImportAvro,
+    AvroImported(Result<userdata::ImportReport, String>),
 
     PracticeInput(String),
     PracticeExample(&'static str),
@@ -518,7 +767,19 @@ pub enum Message {
 
 impl App {
     fn boot() -> (App, Task<Message>) {
-        let app = App::new(Config::load());
+        // A damaged settings file is set aside (and the user told), never
+        // silently replaced.
+        let (config, backup) = Config::load_or_backup();
+        let mut app = App::new(config);
+        if let Some(path) = backup {
+            log::warn!("the settings file was damaged; kept as {}", path.display());
+            app.config_notice = Some(Notice::new(
+                NoticeKind::Warning,
+                Text::with(s::CONFIG_DAMAGED, path.display().to_string()),
+            ));
+        }
+        app.original_avro = userdata::find_original_avro();
+        let app = app;
         let load = Task::perform(
             app.io
                 .run(|| Ok((userdata::load_user_autocorrect(), userdata::load_choices()))),
@@ -535,17 +796,26 @@ impl App {
             step: 0,
             from_help: false,
         });
-        let logo = logo_rgba().map(|(w, h, px)| image::Handle::from_rgba(w, h, px));
         let mut app = App {
             config,
-            page: Page::Practice,
+            page: Page::Home,
             welcome,
             save_error: None,
-            logo,
+            // Decoded by the renderer when first drawn.
+            logo: image::Handle::from_bytes(ICON_PNG),
             io: system::Worker::new(),
             layouts: fixed::builtin_layouts(),
+            pictures: typing::PICTURES
+                .iter()
+                .map(|(id, png)| (*id, image::Handle::from_bytes(*png)))
+                .collect(),
+            learn_mode: LearnMode::Lessons,
+            lessons: Lessons::new(),
             practice: Practice::new(),
             advanced_open: false,
+            confirm_restore: false,
+            confirm_bijoy: false,
+            show_fixed: false,
             typing_restored: false,
             words: Words::default(),
             update: UpdateState::Idle,
@@ -553,6 +823,12 @@ impl App {
             cheat: Vec::new(),
             help_notice: None,
             preview_candidates: Vec::new(),
+            saves_in_flight: std::cell::Cell::new(0),
+            convert: convert::Convert::default(),
+            original_avro: None,
+            importing: false,
+            import_notice: None,
+            config_notice: None,
         };
         app.typing_changed();
         app
@@ -586,11 +862,8 @@ impl App {
 
     fn save(&self) -> Task<Message> {
         let config = self.config.clone();
-        Task::perform(
-            self.io
-                .run(move || config.save().map_err(|e| e.to_string())),
-            Message::Saved,
-        )
+        self.saves_in_flight.set(self.saves_in_flight.get() + 1);
+        Task::perform(self.io.run(move || save_merged(config)), Message::Saved)
     }
 
     fn save_words(&self) -> Task<Message> {
@@ -617,14 +890,39 @@ impl App {
         self.refresh_im_task()
     }
 
+    fn subscription(&self) -> Subscription<Message> {
+        Subscription::batch([
+            window::open_events().map(Message::WindowOpened),
+            // Coming back from the system's keyboard settings: look again
+            // whether Bangla typing is on now. Only fires on focus changes.
+            iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocused),
+                _ => None,
+            }),
+            Subscription::run(config_file_changes),
+        ])
+    }
+
+    /// Is the "is Bangla typing ready?" card on screen?
+    fn shows_im_status(&self) -> bool {
+        match self.welcome {
+            Some(w) => w.step == 3,
+            None => self.page == Page::Home,
+        }
+    }
+
+    /// Put the keyboard focus in the text box of the learn page.
+    fn focus_learn_input(&self) -> Task<Message> {
+        match self.learn_mode {
+            LearnMode::Lessons => operation::focus(LESSON_INPUT),
+            LearnMode::Free => operation::focus(PRACTICE_INPUT),
+        }
+    }
+
     fn finish_welcome(&mut self) -> Task<Message> {
         let from_help = self.welcome.is_some_and(|w| w.from_help);
         self.welcome = None;
-        self.page = if from_help {
-            Page::Help
-        } else {
-            Page::Practice
-        };
+        self.page = if from_help { Page::Help } else { Page::Home };
         if self.config.ui.setup_done {
             return Task::none();
         }
@@ -638,20 +936,77 @@ impl App {
                 Some(icon) => window::set_icon(id, icon),
                 None => Task::none(),
             },
-            Message::Nav(page) => {
-                self.page = page;
-                self.typing_restored = false;
-                if page == Page::Help {
+            Message::ConfigFileChanged => {
+                if self.saves_in_flight.get() > 0 {
+                    return Task::none();
+                }
+                // A file being written or damaged right now is ignored:
+                // adopting defaults from it would later be saved.
+                let Ok(disk) = Config::try_load() else {
+                    return Task::none();
+                };
+                if disk != self.config {
+                    log::info!("the settings were changed by another program: reloading");
+                    let typing = disk.typing != self.config.typing;
+                    self.config = disk;
+                    if typing {
+                        self.typing_changed();
+                    }
+                }
+                Task::none()
+            }
+            Message::WindowFocused => {
+                let ready = matches!(self.im.status, Some(ImStatus::Ready));
+                if self.shows_im_status() && !ready {
                     return self.refresh_im();
                 }
                 Task::none()
             }
+            Message::Nav(page) => {
+                self.page = page;
+                self.typing_restored = false;
+                self.confirm_restore = false;
+                match page {
+                    Page::Home => self.refresh_im(),
+                    Page::Practice => self.focus_learn_input(),
+                    _ => Task::none(),
+                }
+            }
+            Message::BijoyAsk => {
+                self.confirm_bijoy = true;
+                Task::none()
+            }
+            Message::BijoyCancel => {
+                self.confirm_bijoy = false;
+                Task::none()
+            }
+            Message::ShowFixedLayouts => {
+                self.show_fixed = true;
+                Task::none()
+            }
             Message::Toggle(flag) => {
+                if matches!(flag, Flag::Bijoy) {
+                    self.confirm_bijoy = false;
+                }
                 let on = !flag.get(&self.config);
                 flag.set(&mut self.config, on);
                 if flag.affects_typing() {
                     self.typing_restored = false;
                     self.typing_changed();
+                }
+                if matches!(flag, Flag::TopBar) {
+                    // Start (or close) the bar only once the file says so:
+                    // the bar reads it when it starts.
+                    let config = self.config.clone();
+                    self.saves_in_flight.set(self.saves_in_flight.get() + 1);
+                    return Task::perform(
+                        self.io.run(move || {
+                            save_merged(config)?;
+                            platform::sync_top_bar(on);
+                            Ok(())
+                        }),
+                        Message::Saved,
+                    );
                 }
                 let save = self.save();
                 if matches!(flag, Flag::AutoUpdate) {
@@ -687,13 +1042,25 @@ impl App {
                 self.advanced_open = !self.advanced_open;
                 Task::none()
             }
+            Message::RestoreAsk => {
+                self.confirm_restore = true;
+                self.typing_restored = false;
+                Task::none()
+            }
+            Message::RestoreCancel => {
+                self.confirm_restore = false;
+                Task::none()
+            }
             Message::RestoreTypingDefaults => {
                 self.config.typing = EngineSettings::default();
+                self.confirm_restore = false;
                 self.typing_restored = true;
                 self.typing_changed();
                 self.save()
             }
             Message::Saved(result) => {
+                self.saves_in_flight
+                    .set(self.saves_in_flight.get().saturating_sub(1));
                 if let Err(e) = &result {
                     log::error!("could not save the configuration: {e}");
                 }
@@ -701,6 +1068,93 @@ impl App {
                 Task::none()
             }
 
+            Message::LearnMode(mode) => {
+                self.learn_mode = mode;
+                self.page = Page::Practice;
+                self.focus_learn_input()
+            }
+            Message::LessonInput(text) => {
+                self.lessons.set_input(text);
+                Task::none()
+            }
+            Message::LessonPick(word) => {
+                self.lessons.pick(word);
+                operation::focus(LESSON_INPUT)
+            }
+            Message::LessonGo(index) => {
+                self.lessons.go(index);
+                operation::focus(LESSON_INPUT)
+            }
+            Message::ConvertEdit(action) => {
+                let edit = action.is_edit();
+                self.convert.input.perform(action);
+                if edit {
+                    self.convert.update();
+                }
+                Task::none()
+            }
+            Message::ConvertPaste => iced::clipboard::read().map(Message::ConvertPasted),
+            Message::ConvertPasted(text) => {
+                if let Some(text) = text {
+                    self.convert.set_text(&text);
+                }
+                Task::none()
+            }
+            Message::ConvertClear => {
+                self.convert.set_text("");
+                Task::none()
+            }
+            Message::ConvertDirection(to_unicode) => {
+                self.convert.to_unicode = to_unicode;
+                self.convert.chosen = true;
+                self.convert.update();
+                Task::none()
+            }
+            Message::ConvertCopy => {
+                self.convert.copied = true;
+                iced::clipboard::write(self.convert.output.clone())
+            }
+            Message::ImportAvro => {
+                let Some(dir) = self.original_avro.clone() else {
+                    return Task::none();
+                };
+                self.importing = true;
+                self.import_notice = None;
+                Task::perform(
+                    self.io.run(move || userdata::import_original_avro(&dir)),
+                    Message::AvroImported,
+                )
+            }
+            Message::AvroImported(result) => {
+                self.importing = false;
+                match result {
+                    Ok(r) => {
+                        self.import_notice = Some(Notice::new(
+                            NoticeKind::Ok,
+                            Text::T(
+                                s::IMPORT_DONE,
+                                vec![
+                                    s::num(self.config.ui.language, r.words_added),
+                                    s::num(self.config.ui.language, r.choices_added),
+                                ],
+                            ),
+                        ));
+                        // Read both lists again: saving the old copy would
+                        // undo the import.
+                        Task::perform(
+                            self.io.run(|| {
+                                Ok((userdata::load_user_autocorrect(), userdata::load_choices()))
+                            }),
+                            Message::UserDataLoaded,
+                        )
+                    }
+                    Err(e) => {
+                        log::warn!("import from the original Avro failed: {e}");
+                        self.import_notice = Some(Notice::error(s::IMPORT_FAILED, e));
+                        Task::none()
+                    }
+                }
+            }
             Message::PracticeInput(text) => {
                 self.practice.set_input(text);
                 Task::none()
@@ -1037,6 +1491,14 @@ impl App {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        if !FIRST_VIEW_LOGGED.swap(true, Ordering::Relaxed)
+            && let Some(start) = STARTED.get()
+        {
+            log::info!(
+                "settings window: first view built {} ms after start",
+                start.elapsed().as_millis()
+            );
+        }
         let ui = self.ui();
         let content = match &self.welcome {
             Some(w) => welcome::view(self, *w, ui),
@@ -1050,43 +1512,55 @@ impl App {
     }
 
     fn main_view(&self, ui: Ui) -> Element<'_, Message> {
-        let page: Element<'_, Message> = match self.page {
-            Page::Practice => practice::view(self, ui),
-            Page::Typing => typing::view(self, ui),
-            Page::Words => words::view(self, ui),
-            Page::Look => look::view(self, ui),
-            Page::Updates => updates::view(self, ui),
-            Page::Help => help::view(self, ui),
-        };
-        let mut body = column![].spacing(ui.gap(20.0));
-        if let Some(e) = &self.save_error {
-            body = body.push(Notice::error(s::SAVE_FAILED, e.clone()).view(ui));
-        }
-        body = body.push(page);
-        let content = widgets::scroll(
-            ui,
-            container(container(body).max_width(ui.content_max_width()))
-                .padding(ui.gap(32.0))
-                .width(Length::Fill),
-        );
-        row![self.sidebar(ui), content].into()
+        // With big text on a small screen the full sidebar would leave too
+        // little room for the page; it then shows each icon above a short
+        // label instead.
+        iced::widget::responsive(move |size| {
+            let compact = size.width - ui.sidebar_width() < ui.min_content_width();
+            let page: Element<'_, Message> = match self.page {
+                Page::Home => home::view(self, ui),
+                Page::Practice => practice::view(self, ui),
+                Page::Typing => typing::view(self, ui),
+                Page::Words => words::view(self, ui),
+                Page::Look => look::view(self, ui),
+                Page::Help => help::view(self, ui),
+                Page::Convert => convert::view(self, ui),
+            };
+            let mut body = column![].spacing(ui.gap(20.0));
+            if let Some(e) = &self.save_error {
+                body = body.push(Notice::error(s::SAVE_FAILED, e.clone()).view(ui));
+            }
+            body = body.push(page);
+            let content = widgets::scroll(
+                ui,
+                container(container(body).max_width(ui.content_max_width()))
+                    .padding(ui.gap(if compact { 20.0 } else { 32.0 }))
+                    .width(Length::Fill),
+            );
+            row![self.sidebar(ui, compact), content].into()
+        })
+        .into()
     }
 
     fn logo(&self, size: f32) -> Element<'_, Message> {
-        match &self.logo {
-            Some(handle) => image(handle.clone()).width(size).height(size).into(),
-            None => space().width(size).height(size).into(),
-        }
+        image(self.logo.clone()).width(size).height(size).into()
     }
 
-    fn sidebar(&self, ui: Ui) -> Element<'_, Message> {
-        let header = row![
-            self.logo(ui.gap(52.0)),
-            widgets::bold(ui.t(s::APP_NAME), ui.body()).color(ui.c.on_sidebar)
-        ]
-        .spacing(ui.gap(12.0))
-        .align_y(Alignment::Center);
-        let mut nav = column![].spacing(ui.gap(8.0));
+    fn sidebar(&self, ui: Ui, compact: bool) -> Element<'_, Message> {
+        let header: Element<'_, Message> = if compact {
+            container(self.logo(ui.gap(48.0)))
+                .center_x(Length::Fill)
+                .into()
+        } else {
+            row![
+                self.logo(ui.gap(52.0)),
+                widgets::bold(ui.t(s::APP_NAME), ui.body()).color(ui.c.on_sidebar)
+            ]
+            .spacing(ui.gap(12.0))
+            .align_y(Alignment::Center)
+            .into()
+        };
+        let mut nav = column![].spacing(ui.gap(6.0));
         for page in Page::ALL {
             let selected = page == self.page;
             let fg = if selected {
@@ -1094,30 +1568,57 @@ impl App {
             } else {
                 ui.c.on_sidebar
             };
-            // A bar in front of the selected entry: the state is shown by
-            // shape and weight too, not by colour alone.
-            let marker = container(space())
-                .width(ui.gap(6.0))
-                .height(ui.body() * 1.4)
-                .style(move |_: &iced::Theme| container::Style {
-                    background: selected.then(|| fg.into()),
-                    border: iced::Border {
-                        radius: 3.0.into(),
+            // A bar marks the selected entry: the state is shown by shape
+            // and weight too, not by colour alone.
+            let (bar_w, bar_h) = if compact {
+                (ui.icon() * 1.4, ui.gap(5.0))
+            } else {
+                (ui.gap(5.0), ui.body() * 1.4)
+            };
+            let marker =
+                container(space())
+                    .width(bar_w)
+                    .height(bar_h)
+                    .style(move |_: &iced::Theme| container::Style {
+                        background: selected.then(|| fg.into()),
+                        border: iced::Border {
+                            radius: 3.0.into(),
+                            ..Default::default()
+                        },
                         ..Default::default()
-                    },
-                    ..Default::default()
-                });
-            let label = widgets::bold(ui.t(page.title()), ui.body() * 1.05).color(fg);
-            nav = nav.push(
-                button(
-                    row![marker, label]
-                        .spacing(ui.gap(12.0))
-                        .align_y(Alignment::Center),
-                )
+                    });
+            let content: Element<'_, Message> = if compact {
+                column![
+                    icons::line(page.glyph(), fg, ui.icon() * 1.15),
+                    widgets::bold(ui.t(page.title()), ui.small())
+                        .color(fg)
+                        .align_x(Alignment::Center),
+                    marker,
+                ]
+                .spacing(ui.gap(4.0))
+                .align_x(Alignment::Center)
                 .width(Length::Fill)
-                .padding(Padding::from([ui.gap(12.0), ui.gap(14.0)]))
-                .style(style::nav_button(ui.c, selected))
-                .on_press(Message::Nav(page)),
+                .into()
+            } else {
+                row![
+                    marker,
+                    icons::line(page.glyph(), fg, ui.icon()),
+                    widgets::bold(ui.t(page.title()), ui.body()).color(fg)
+                ]
+                .spacing(ui.gap(10.0))
+                .align_y(Alignment::Center)
+                .into()
+            };
+            nav = nav.push(
+                button(content)
+                    .width(Length::Fill)
+                    .padding(if compact {
+                        Padding::from([ui.gap(8.0), ui.gap(4.0)])
+                    } else {
+                        Padding::from([ui.gap(10.0), ui.gap(12.0)])
+                    })
+                    .style(style::nav_button(ui.c, selected))
+                    .on_press(Message::Nav(page)),
             );
         }
         let other_language = match self.config.ui.language {
@@ -1125,25 +1626,40 @@ impl App {
             UiLanguage::English => UiLanguage::Bangla,
         };
         let language = button(
-            widgets::bold(ui.t(s::SWITCH_TO_OTHER_LANGUAGE), ui.body())
-                .width(Length::Fill)
-                .align_x(Alignment::Center),
+            widgets::bold(
+                ui.t(s::SWITCH_TO_OTHER_LANGUAGE),
+                if compact { ui.small() } else { ui.body() },
+            )
+            .width(Length::Fill)
+            .align_x(Alignment::Center),
         )
         .width(Length::Fill)
-        .padding(ui.button_padding())
+        .padding(if compact {
+            Padding::from([ui.gap(12.0), ui.gap(4.0)])
+        } else {
+            ui.button_padding()
+        })
         .style(style::secondary_button(ui.c))
         .on_press(Message::SetLanguage(other_language));
-        let version = widgets::txt(
-            format!("{} {}", avro_shared::APP_NAME, avro_shared::VERSION),
-            ui.small(),
-        )
-        .color(ui.c.on_sidebar);
-        let col = column![header, nav, space().height(Length::Fill), language, version]
-            .spacing(ui.gap(20.0))
-            .padding(ui.gap(18.0))
+        let mut col = column![header, nav, space().height(Length::Fill), language]
+            .spacing(ui.gap(if compact { 14.0 } else { 20.0 }))
+            .padding(ui.gap(if compact { 10.0 } else { 18.0 }))
             .height(Length::Fill);
+        if !compact {
+            col = col.push(
+                widgets::txt(
+                    ui.fill(s::VERSION, &[&ui.num(avro_shared::VERSION)]),
+                    ui.small(),
+                )
+                .color(ui.c.on_sidebar),
+            );
+        }
         container(widgets::scroll(ui, col))
-            .width(ui.sidebar_width())
+            .width(if compact {
+                ui.compact_sidebar_width()
+            } else {
+                ui.sidebar_width()
+            })
             .height(Length::Fill)
             .style(style::sidebar(ui.c))
             .into()
@@ -1253,6 +1769,77 @@ mod tests {
     }
 
     #[test]
+    fn lessons_are_checked_with_the_word_by_word_converter() {
+        for (i, lesson) in lessons::LESSONS.iter().enumerate() {
+            let mut l = Lessons::new();
+            l.go(i);
+            l.set_input(lesson.typed.to_string());
+            if lesson.pick {
+                // The first suggestion is wrong; clicking the right word in
+                // the list fixes it.
+                assert!(!lessons::is_correct(lesson, &l.output));
+                assert!(l.choices.iter().any(|w| w == lesson.bangla));
+                l.pick(lesson.bangla.to_string());
+            }
+            assert!(
+                lessons::is_correct(lesson, &l.output),
+                "{} gave {}",
+                lesson.typed,
+                l.output
+            );
+            // Typing with Avro already switched on puts Bangla in the box.
+            l.set_input(lesson.bangla.to_string());
+            assert!(lessons::is_correct(lesson, &l.output), "{}", lesson.bangla);
+        }
+        let mut l = Lessons::new();
+        l.go(4);
+        l.set_input("bhalo".into());
+        assert!(!lessons::is_correct(&lessons::LESSONS[4], &l.output));
+        // Picking replaces only the word being typed.
+        let mut l = Lessons::new();
+        l.go(3);
+        l.set_input("ami tomake".into());
+        l.pick("তোমাকে".into());
+        assert_eq!(l.output, "আমি তোমাকে");
+        // Moving on clears the box; the index stays in range.
+        l.go(99);
+        assert_eq!(l.index, lessons::LESSONS.len() - 1);
+        assert!(l.input.is_empty() && l.output.is_empty());
+    }
+
+    #[test]
+    fn pages_are_six_with_home_first_and_help_last() {
+        assert_eq!(Page::ALL.len(), 6);
+        assert_eq!(Page::ALL[0], Page::Home);
+        assert_eq!(Page::ALL[5], Page::Help);
+        let mut app = App::new(Config::default());
+        assert_eq!(app.page, Page::Home);
+        let _ = app.update(Message::WelcomeFinish);
+        assert!(app.welcome.is_none());
+        assert_eq!(app.page, Page::Home);
+    }
+
+    #[test]
+    fn restoring_typing_defaults_asks_first() {
+        let mut config = Config::default();
+        config.ui.setup_done = true;
+        config.typing.suggestions = false;
+        let mut app = App::new(config);
+        app.page = Page::Typing;
+        let _ = app.update(Message::RestoreAsk);
+        assert!(app.confirm_restore);
+        assert!(!app.config.typing.suggestions, "nothing changes yet");
+        let _ = app.update(Message::RestoreCancel);
+        assert!(!app.confirm_restore && !app.config.typing.suggestions);
+        let _ = app.update(Message::RestoreAsk);
+        let _ = app.update(Message::Nav(Page::Look));
+        assert!(
+            !app.confirm_restore,
+            "leaving the page cancels the question"
+        );
+    }
+
+    #[test]
     fn practice_ignores_bijoy_output() {
         let settings = EngineSettings {
             output_bijoy: true,
@@ -1276,6 +1863,8 @@ mod tests {
             Flag::Bijoy,
             Flag::OldStyleTyping,
             Flag::HighContrast,
+            Flag::TopBar,
+            Flag::StartWithWindows,
             Flag::AutoUpdate,
         ] {
             let before = flag.get(&c);
@@ -1283,6 +1872,7 @@ mod tests {
             assert_eq!(flag.get(&c), !before);
         }
         assert!(c.typing.output_bijoy && c.ui.high_contrast && !c.updates.automatic);
+        assert!(!c.ui.show_top_bar && !c.ui.start_with_windows);
     }
 
     #[test]

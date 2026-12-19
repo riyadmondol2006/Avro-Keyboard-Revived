@@ -26,6 +26,10 @@ fn now() -> u64 {
 pub fn check_once(install: bool) {
     let system = std::env::args().any(|a| a == "--system");
     updater::set_system_mode(system);
+    let Some(_lock) = updater::lock() else {
+        log::info!("another update check is running");
+        return;
+    };
     updater::cleanup_previous_update();
     let mut cfg = if system { None } else { Some(Config::load()) };
     let automatic = match &cfg {
@@ -62,11 +66,13 @@ pub fn check_once(install: bool) {
         Err(e) => log::warn!("update check failed: {e}"),
     }
     if let Some(c) = cfg.as_mut() {
-        // Re-read to avoid overwriting changes made meanwhile.
-        let mut fresh = Config::load();
-        fresh.updates.last_check = now();
-        let _ = fresh.save();
-        c.updates.last_check = fresh.updates.last_check;
+        // Change just this on the file (never over newer or damaged
+        // settings).
+        let t = now();
+        if let Err(e) = Config::update(|f| f.updates.last_check = t) {
+            log::warn!("could not record the update check: {e}");
+        }
+        c.updates.last_check = t;
     }
 }
 
