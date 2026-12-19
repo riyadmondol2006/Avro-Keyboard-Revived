@@ -144,6 +144,16 @@ check('Right Alt released elsewhere does not stick', (key(IBus.unicode_to_keyval
 ic.property_activate('layout:avro-phonetic', IBus.PropState.CHECKED)
 pump(300)
 
+# Password fields get the keys unchanged.
+ic.set_content_type(IBus.InputPurpose.PASSWORD, 0)
+pump()
+check('password field: keys pass through', ([key(IBus.unicode_to_keyval(c)) for c in 'ami'], commits()),
+      ([False, False, False], []))
+ic.set_content_type(IBus.InputPurpose.FREE_FORM, 0)
+pump()
+typ('ami')
+check('normal field again', (key(IBus.KEY_space), commits()), (True, ['আমি ']))
+
 if os.environ.get('AVRO_MEASURE'):
     for pid in os.listdir('/proc'):
         try:

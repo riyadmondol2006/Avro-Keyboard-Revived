@@ -29,6 +29,10 @@ pub const PROP_TYPE_MENU: u32 = 3;
 pub const PROP_STATE_UNCHECKED: u32 = 0;
 pub const PROP_STATE_CHECKED: u32 = 1;
 
+/// `IBusInputPurpose` values of fields whose text must be typed as is.
+pub const INPUT_PURPOSE_PASSWORD: u32 = 8;
+pub const INPUT_PURPOSE_PIN: u32 = 9;
+
 pub mod keysym {
     pub const BACKSPACE: u32 = 0xff08;
     pub const TAB: u32 = 0xff09;

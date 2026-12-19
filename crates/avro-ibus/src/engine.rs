@@ -213,7 +213,12 @@ fn launch_settings() {
         "/usr/local/bin/avro-keyboard-revived",
     ];
     for c in candidates {
-        if std::process::Command::new(c).spawn().is_ok() {
+        if let Ok(mut child) = std::process::Command::new(c).spawn() {
+            // Wait for it somewhere, or every closed settings window stays
+            // behind as a zombie process until the engine exits.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
             return;
         }
     }
@@ -278,13 +283,27 @@ impl EngineObject {
             // The release of Right Alt may go to another window.
             s.altgr_down = false;
             let had = s.engine.is_composing();
-            s.engine.reset();
+            if s.engine.is_phonetic() {
+                // Like a commit (IBus inserted the preedit): remembers the
+                // suggestion the user picked. The text itself is dropped.
+                let _ = s.engine.flush();
+            } else {
+                s.engine.reset();
+            }
             s.save_choices(false);
             had
         };
         if had {
             render(em, View::default()).await;
         }
+    }
+
+    /// Password and PIN fields: keys go to the application unchanged.
+    fn is_secret_field(&self) -> bool {
+        matches!(
+            self.content_type.0,
+            ibus::INPUT_PURPOSE_PASSWORD | ibus::INPUT_PURPOSE_PIN
+        )
     }
 
     fn handle_key(&self, keyval: u32, state: u32) -> (bool, Option<View>) {
@@ -295,6 +314,13 @@ impl EngineObject {
         }
         if release {
             return (false, None);
+        }
+        if self.is_secret_field() {
+            // Bangla in a password would be invisible and impossible to
+            // type again elsewhere. (A word started before the field
+            // became a password field is finished first.)
+            let commit = s.engine.flush();
+            return (false, commit.map(|c| view_of(&s, Some(c))));
         }
         let key = ibus::key_input(keyval, state, s.altgr_down);
 
