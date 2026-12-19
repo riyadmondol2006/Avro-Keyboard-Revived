@@ -364,11 +364,10 @@ impl Engine {
             if let Some(t) = r.commit {
                 out.push_str(&t);
             }
-            if !r.handled {
-                if let Some(ch) = input.us_char() {
+            if !r.handled
+                && let Some(ch) = input.us_char() {
                     out.push(ch);
                 }
-            }
         }
         if let Some(t) = self.flush() {
             out.push_str(&t);
@@ -398,11 +397,10 @@ impl Engine {
             return;
         }
         let (_, mid, _) = crate::suggest::cut_text(&self.phonetic.roman);
-        if let Some(item) = self.phonetic.items.get(self.phonetic.selected).cloned() {
-            if !mid.trim().is_empty() {
+        if let Some(item) = self.phonetic.items.get(self.phonetic.selected).cloned()
+            && !mid.trim().is_empty() {
                 self.memory.set(&mid, &item);
             }
-        }
     }
 }
 

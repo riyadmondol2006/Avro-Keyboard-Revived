@@ -111,6 +111,11 @@ impl ChoiceMemory {
         }
     }
 
+    /// All remembered `(english, bangla)` pairs.
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.map.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
     pub fn clear(&mut self) {
         self.map.clear();
         self.dirty = true;

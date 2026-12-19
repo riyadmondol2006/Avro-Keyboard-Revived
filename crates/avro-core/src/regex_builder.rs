@@ -114,12 +114,8 @@ impl Builder<'_> {
 
     fn cnv(&mut self, pat: &str, key: &str) -> bool {
         let n = pat.chars().count();
-        let mut i = self.pos;
-        for c in pat.chars() {
-            if self.at(i) != Some(c) {
-                return false;
-            }
-            i += 1;
+        if !pat.chars().enumerate().all(|(k, c)| self.at(self.pos + k) == Some(c)) {
+            return false;
         }
         let next_after = self.at(self.pos + n);
         let last_of_block = self.at(self.pos + n - 1);

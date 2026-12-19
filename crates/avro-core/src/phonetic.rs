@@ -224,14 +224,7 @@ impl Parser {
         self.pos += advance;
     }
     fn starts_with(&self, pat: &str) -> bool {
-        let mut i = self.pos;
-        for c in pat.chars() {
-            if self.t.get(i) != Some(&c) {
-                return false;
-            }
-            i += 1;
-        }
-        true
+        pat.chars().enumerate().all(|(k, c)| self.t.get(self.pos + k) == Some(&c))
     }
     fn cnv(&mut self, pat: &str, out: &[&str]) -> bool {
         if self.starts_with(pat) {
