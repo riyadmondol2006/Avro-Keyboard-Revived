@@ -1,8 +1,11 @@
 //! Small helpers.
 
+use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::thread::LocalKey;
+use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Foundation::{E_FAIL, LRESULT};
 use windows::Win32::System::Variant::{VARIANT, VT_I4};
 
 /// Encode a Rust string as a UTF-16 slice (no terminator).
@@ -21,8 +24,19 @@ pub fn guard<T>(
     what: &str,
     f: impl FnOnce() -> windows_core::Result<T>,
 ) -> windows_core::Result<T> {
+    catch_panic(what, f).unwrap_or_else(|| Err(E_FAIL.into()))
+}
+
+/// [`guard`] for window procedures: a panic in an `extern "system"`
+/// function would abort the whole program the window lives in.
+pub fn guard_proc(what: &str, f: impl FnOnce() -> LRESULT) -> LRESULT {
+    catch_panic(what, f).unwrap_or_default()
+}
+
+/// Run `f`; on a panic, log it and return `None`.
+fn catch_panic<T>(what: &str, f: impl FnOnce() -> T) -> Option<T> {
     match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(r) => r,
+        Ok(r) => Some(r),
         Err(e) => {
             let msg = e
                 .downcast_ref::<&str>()
@@ -30,8 +44,46 @@ pub fn guard<T>(
                 .or_else(|| e.downcast_ref::<String>().cloned())
                 .unwrap_or_default();
             log::error!("panic in {what}: {msg}");
-            Err(E_FAIL.into())
+            None
         }
+    }
+}
+
+/// Keeps a message that could repeat on every key press from filling the
+/// log: at most one every half minute, with a count of the ones left out.
+pub struct LogLimit {
+    last: Cell<Option<Instant>>,
+    skipped: Cell<u32>,
+}
+
+impl LogLimit {
+    pub const fn new() -> Self {
+        Self {
+            last: Cell::new(None),
+            skipped: Cell::new(0),
+        }
+    }
+}
+
+/// Log a warning unless `limit` logged one in the last 30 seconds.
+pub fn warn_limited(limit: &'static LocalKey<LogLimit>, msg: std::fmt::Arguments<'_>) {
+    let skipped = limit.with(|l| {
+        let now = Instant::now();
+        if l.last
+            .get()
+            .is_some_and(|t| now.duration_since(t) < Duration::from_secs(30))
+        {
+            l.skipped.set(l.skipped.get().saturating_add(1));
+            None
+        } else {
+            l.last.set(Some(now));
+            Some(l.skipped.replace(0))
+        }
+    });
+    match skipped {
+        Some(0) => log::warn!("{msg}"),
+        Some(n) => log::warn!("{msg} (and {n} more since the last report)"),
+        None => {}
     }
 }
 

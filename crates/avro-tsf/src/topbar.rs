@@ -10,14 +10,17 @@
 //! It runs as its own small process, `AvroKeyboardRevived.exe --topbar`,
 //! started at sign-in. It never takes the keyboard focus away from the
 //! program being typed in (`WS_EX_NOACTIVATE`), hides itself while a video
-//! or game is full screen, and uses no CPU while idle apart from a cheap
-//! once-a-second check.
+//! or game is full screen, warns when Caps Lock is on (it changes the
+//! Bangla letters), and uses no CPU while idle apart from a cheap
+//! once-a-second check. The first time it starts for a user it points out
+//! the বাংলা / English button once.
 //!
 //! The Bangla/English mode is the TSF global compartment the text service
 //! uses ([`COMPARTMENT_MODE`]), so the bar and every program always agree.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use avro_core::PHONETIC_LAYOUT_ID;
 use avro_shared::config::ConfigWatcher;
@@ -31,7 +34,7 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoUninitialize,
 };
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Controls::{
@@ -40,12 +43,12 @@ use windows::Win32::UI::Controls::{
     WM_MOUSELEAVE,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyboardLayout, GetKeyboardLayoutList, HKL, ReleaseCapture, SetCapture, TME_LEAVE,
-    TRACKMOUSEEVENT, TrackMouseEvent,
+    GetKeyState, GetKeyboardLayout, GetKeyboardLayoutList, HKL, ReleaseCapture, SetCapture,
+    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CAPITAL,
 };
 use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows_core::{GUID, Interface, PCWSTR, PWSTR, implement, w};
+use windows_core::{GUID, HRESULT, Interface, PCWSTR, PWSTR, implement, s, w};
 
 use crate::candidate::{
     create_font, dpi, draw_text, fill, make_font, palette, rgb, text_size, work_area,
@@ -55,9 +58,10 @@ use crate::guids::{
 };
 use crate::register::{self, PROFILES};
 use crate::service::{MODE_BANGLA, MODE_ENGLISH};
-use crate::util::{variant_as_i4, variant_i4, wide_z};
+use crate::util::{guard_proc, variant_as_i4, variant_i4, wide_z};
 
 const CLASS: PCWSTR = w!("AvroRevivedTopBar");
+const HINT_CLASS: PCWSTR = w!("AvroRevivedTopBarHint");
 const MUTEX: PCWSTR = w!("Local\\AvroKeyboardRevived.TopBar");
 
 /// Re-read the mode / keyboard. `wparam` 1 = the foreground window changed.
@@ -67,6 +71,11 @@ pub const WM_APP_SHOW: u32 = WM_APP + 2;
 
 const TIMER_TICK: usize = 1;
 const TIMER_ACTIVATION: usize = 2;
+const TIMER_HINT: usize = 3;
+
+/// How long the first-run hint stays (it also goes when clicked, or when
+/// the bar is used).
+const HINT_MS: u32 = 10_000;
 
 /// Name of the window class (other programs use it to find the bar).
 pub fn window_class() -> PCWSTR {
@@ -439,8 +448,50 @@ fn request_language(foreground: HWND, lang: u16) -> bool {
     }
 }
 
+type ShQueryUserNotificationStateFn = unsafe extern "system" fn(*mut i32) -> HRESULT;
+
+/// What Windows itself says about notifications right now
+/// (`SHQueryUserNotificationState`, Vista and later; looked up at run time
+/// so the DLL imports nothing new). `None` if it cannot tell.
+fn user_notification_state() -> Option<i32> {
+    static F: OnceLock<Option<ShQueryUserNotificationStateFn>> = OnceLock::new();
+    let f = (*F.get_or_init(|| unsafe {
+        let shell32 = LoadLibraryW(w!("shell32.dll")).ok()?;
+        let f = GetProcAddress(shell32, s!("SHQueryUserNotificationState"))?;
+        Some(std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            ShQueryUserNotificationStateFn,
+        >(f))
+    }))?;
+    let mut state = 0;
+    unsafe { f(&mut state) }.is_ok().then_some(state)
+}
+
+/// QUERY_USER_NOTIFICATION_STATE values meaning "do not disturb": a
+/// full-screen program (QUNS_BUSY), a full-screen Direct3D game
+/// (QUNS_RUNNING_D3D_FULL_SCREEN) or presentation mode
+/// (QUNS_PRESENTATION_MODE).
+const QUNS_BUSY: i32 = 2;
+const QUNS_RUNNING_D3D_FULL_SCREEN: i32 = 3;
+const QUNS_PRESENTATION_MODE: i32 = 4;
+
 /// Is a program (a video, a game, a slide show) filling the bar's screen?
+/// The window must cover the bar's monitor *and* Windows must agree that a
+/// full-screen program is running: maximised windows that draw their own
+/// title bar (browsers, editors) cover the screen too, and must keep the
+/// bar.
 fn fullscreen_app_on(bar: HWND) -> bool {
+    covering_window_on(bar)
+        && user_notification_state().is_none_or(|s| {
+            matches!(
+                s,
+                QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
+            )
+        })
+}
+
+/// Does the foreground window cover the whole monitor the bar is on?
+fn covering_window_on(bar: HWND) -> bool {
     unsafe {
         let fg = GetForegroundWindow();
         if fg.0.is_null() || fg == bar || fg == GetShellWindow() || fg == GetDesktopWindow() {
@@ -484,7 +535,15 @@ enum Part {
     Layout,
     Settings,
     Size,
+    /// The amber "Caps Lock" warning (only while it is on in Bangla).
+    Caps,
 }
+
+/// Number of [`Part`]s (tooltip ids are 1 ..= this).
+const PART_COUNT: usize = 6;
+
+/// Label of the Caps Lock warning (the name printed on the key).
+const CAPS_LABEL: &str = "Caps Lock";
 
 struct Press {
     part: Option<Part>,
@@ -516,6 +575,14 @@ struct Bar {
     /// means an automatic update replaced it.
     exe: Option<(std::path::PathBuf, std::time::SystemTime)>,
     icon: Option<(i32, HICON)>,
+    /// Caps Lock is on (checked every second).
+    caps_lock: bool,
+    /// The "Caps Lock" warning is part of the current layout.
+    caps_shown: bool,
+    /// The one-time "click here" hint is still to be shown.
+    hint_pending: bool,
+    /// The hint window, while it is up.
+    hint: HWND,
 }
 
 thread_local! {
@@ -563,7 +630,8 @@ impl Bar {
     /// Re-read the mode and the active keyboard. Returns true if what the
     /// bar shows changed.
     fn read_state(&mut self) -> bool {
-        let before = (self.shows_bangla(), self.keyboard_bangla);
+        let before = (self.shows_bangla(), self.keyboard_bangla, self.caps_lock);
+        self.caps_lock = unsafe { GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 };
         // While a keyboard switch is on its way, trust it (checked again
         // shortly by `check_activation`).
         if self.pending_activation.0.is_null()
@@ -574,7 +642,16 @@ impl Bar {
         if let Some(t) = &self.tsf {
             self.mode_bangla = t.mode_is_bangla();
         }
-        before != (self.shows_bangla(), self.keyboard_bangla)
+        before != (self.shows_bangla(), self.keyboard_bangla, self.caps_lock)
+    }
+
+    /// Show the Caps Lock warning? Only when it matters: typing Bangla.
+    fn wants_caps_warning(&self) -> bool {
+        self.caps_lock && self.shows_bangla()
+    }
+
+    fn caps_points(&self) -> f32 {
+        self.label_points() * 0.85
     }
 
     /// Compute the size of the bar and where each button is.
@@ -585,15 +662,17 @@ impl Bar {
         let compact = self.cfg().ui.top_bar_compact;
         let bn = self.words().bn;
         let layout_text = layout_label(&self.cfg().typing.layout, bn);
-        let (mode_w, text_h, layout_w) = unsafe {
+        let (mode_w, text_h, layout_w, caps_w) = unsafe {
             let hdc = GetDC(Some(self.hwnd));
             let bold = make_font(self.label_points(), d, true, true);
             let font = make_font(self.label_points(), d, true, false);
+            let caps = make_font(self.caps_points(), d, false, true);
             let (bw, bh) = text_size(hdc, bold, "বাংলা");
             let (ew, eh) = text_size(hdc, bold, "English");
             let (lw, lh) = text_size(hdc, font, &layout_text);
+            let (cw, _) = text_size(hdc, caps, CAPS_LABEL);
             ReleaseDC(Some(self.hwnd), hdc);
-            (bw.max(ew), bh.max(eh).max(lh), lw)
+            (bw.max(ew), bh.max(eh).max(lh), lw, cw)
         };
         let inset = px(4.0);
         let gap = px(3.0);
@@ -615,11 +694,15 @@ impl Bar {
         };
         add(Part::Logo, inner_h, &mut parts);
         add(Part::Mode, mode_w + px(28.0), &mut parts);
+        if self.caps_shown {
+            add(Part::Caps, caps_w + px(14.0), &mut parts);
+        }
         if !compact {
             add(Part::Layout, layout_w + px(34.0), &mut parts);
             add(Part::Settings, inner_h, &mut parts);
         }
-        add(Part::Size, px(20.0), &mut parts);
+        // At least as wide as it is tall: an easy target for unsteady hands.
+        add(Part::Size, inner_h.max(px(20.0)), &mut parts);
         let w = x - gap + inset;
         self.parts = parts;
         self.size = (w, h);
@@ -699,6 +782,12 @@ impl Bar {
                     w.pick("বার ছোট করুন", "Make the bar smaller").to_string()
                 }
             }
+            Part::Caps => w
+                .pick(
+                    "Caps Lock চালু আছে।\nএতে বাংলা অক্ষর বদলে যায় (ami লিখলে আমী হয়)।\nবন্ধ করতে কিবোর্ডের Caps Lock বোতামটি একবার চাপুন।",
+                    "Caps Lock is on.\nIt changes the Bangla letters (ami gives আমী).\nPress the Caps Lock key once to turn it off.",
+                )
+                .to_string(),
         }
     }
 
@@ -787,7 +876,10 @@ fn load_logo(size: i32) -> Option<HICON> {
 /// tooltips. Must be called without the state borrowed (it sends
 /// messages to the window).
 fn apply_layout(hwnd: HWND, show: bool) {
+    // The hint points at the old place of the button.
+    close_hint(hwnd);
     let Some((x, y, w, h, radius, tooltip, tips, hidden, points)) = with_bar(|b| {
+        b.caps_shown = b.wants_caps_warning();
         b.layout();
         let (x, y) = if b.press.as_ref().is_some_and(|p| p.dragging) {
             // Being dragged (e.g. onto a screen with another DPI): stay
@@ -846,7 +938,7 @@ fn set_tooltips(hwnd: HWND, tooltip: HWND, tips: &[(usize, RECT, String)]) {
     // TTTOOLINFOW without `lpReserved`: accepted by every comctl32 version.
     let size = std::mem::size_of::<TTTOOLINFOW>() - std::mem::size_of::<*mut core::ffi::c_void>();
     unsafe {
-        for id in 1..=5usize {
+        for id in 1..=PART_COUNT {
             let ti = TTTOOLINFOW {
                 cbSize: size as u32,
                 hwnd,
@@ -1138,6 +1230,16 @@ fn paint_bar(b: &mut Bar, hdc: HDC, rc: &RECT) {
                 };
                 let f = make_font(pts * 1.2, d, false, true);
                 draw_text(hdc, f, pal.dim, glyph, &r, DT_CENTER);
+            }
+            Part::Caps => {
+                let (bg, fg, edge) = if hc {
+                    (rgb(0, 0, 0), rgb(255, 255, 0), rgb(255, 255, 0))
+                } else {
+                    (rgb(255, 193, 7), rgb(51, 34, 0), rgb(176, 112, 0))
+                };
+                round_rect(hdc, &r, radius, bg, Some((edge, px(1.5))));
+                let f = make_font(b.caps_points(), d, false, true);
+                draw_text(hdc, f, fg, CAPS_LABEL, &r, DT_CENTER);
             }
         }
     }
@@ -1498,6 +1600,8 @@ fn click(hwnd: HWND, part: Part) {
         Part::Layout => show_layout_menu(hwnd),
         Part::Settings => open_settings(),
         Part::Size => toggle_compact(hwnd),
+        // Only a warning; the tooltip explains it.
+        Part::Caps => {}
         Part::Logo => {
             let mut pt = POINT::default();
             unsafe {
@@ -1510,19 +1614,25 @@ fn click(hwnd: HWND, part: Part) {
 
 /// Re-read the state; hide over full-screen programs; redraw if needed.
 fn refresh(hwnd: HWND, foreground_changed: bool) {
-    let Some((changed, hide, unhide, tips)) = with_bar(|b| {
+    let Some((changed, relayout, hide, unhide, tips)) = with_bar(|b| {
         let changed = b.read_state();
+        let relayout = b.wants_caps_warning() != b.caps_shown;
         let full = fullscreen_app_on(hwnd);
         let hide = full && !b.hidden_for_fullscreen;
         let unhide = !full && b.hidden_for_fullscreen;
         b.hidden_for_fullscreen = full;
-        let tips = changed.then(|| (b.tooltip, b.tooltips()));
-        (changed, hide, unhide, tips)
+        let tips = (changed && !relayout).then(|| (b.tooltip, b.tooltips()));
+        (changed, relayout, hide, unhide, tips)
     }) else {
         return;
     };
+    if relayout {
+        // The Caps Lock warning appears or goes: the bar changes size.
+        apply_layout(hwnd, false);
+    }
     unsafe {
         if hide {
+            close_hint(hwnd);
             let _ = ShowWindow(hwnd, SW_HIDE);
         } else if unhide {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -1589,6 +1699,15 @@ fn on_tick(hwnd: HWND) {
         }
     }
     refresh(hwnd, false);
+    // Give the desktop a moment to settle after sign-in, then point out
+    // the button once.
+    let hint_due = with_bar(|b| {
+        b.hint_pending && b.ticks >= 2 && !b.hidden_for_fullscreen && b.press.is_none()
+    })
+    .unwrap_or(false);
+    if hint_due && unsafe { IsWindowVisible(hwnd).as_bool() } {
+        show_hint(hwnd);
+    }
 }
 
 fn lparam_point(lparam: LPARAM) -> POINT {
@@ -1599,7 +1718,7 @@ fn lparam_point(lparam: LPARAM) -> POINT {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    unsafe {
+    guard_proc("floating bar", || unsafe {
         match msg {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_PAINT => {
@@ -1613,7 +1732,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let _ = ScreenToClient(hwnd, &mut pt);
                 let part = with_bar(|b| b.part_at(pt.x, pt.y)).flatten();
                 let cursor = match part {
-                    Some(Part::Logo) | None => IDC_SIZEALL,
+                    Some(Part::Logo | Part::Caps) | None => IDC_SIZEALL,
                     Some(_) => IDC_HAND,
                 };
                 if let Ok(c) = LoadCursorW(None, cursor) {
@@ -1638,11 +1757,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         };
                         let _ = TrackMouseEvent(&mut tme);
                     }
-                    let unit = b.unit();
+                    // A shaky click must not turn into a drag.
+                    let threshold = (10.0 * dpi(hwnd) as f32 / 96.0).round() as i32;
                     if let Some(p) = b.press.as_mut() {
                         let dx = screen.x - p.start.x;
                         let dy = screen.y - p.start.y;
-                        let threshold = (5.0 * unit) as i32;
                         if !p.dragging && (dx.abs() > threshold || dy.abs() > threshold) {
                             p.dragging = true;
                             redraw = true;
@@ -1685,6 +1804,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
+                // The user found the bar: the hint has done its job.
+                close_hint(hwnd);
                 let pt = lparam_point(lparam);
                 let mut screen = pt;
                 let _ = ClientToScreen(hwnd, &mut screen);
@@ -1753,6 +1874,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 match wparam.0 {
                     TIMER_TICK => on_tick(hwnd),
                     TIMER_ACTIVATION => check_activation(hwnd),
+                    TIMER_HINT => close_hint(hwnd),
                     _ => {}
                 }
                 LRESULT(0)
@@ -1778,13 +1900,267 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 LRESULT(0)
             }
             WM_DESTROY => {
+                close_hint(hwnd);
                 BAR_HWND.with(|h| h.set(HWND::default()));
                 PostQuitMessage(0);
                 LRESULT(0)
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// The one-time hint: "click here to switch between Bangla and English"
+
+/// What the hint window draws (client coordinates).
+struct HintLook {
+    text: String,
+    font: HFONT,
+    bg: COLORREF,
+    fg: COLORREF,
+    border: COLORREF,
+    border_w: i32,
+    /// The speech-bubble body, without the arrow.
+    body: RECT,
+    radius: i32,
+    /// The arrow pointing at the button.
+    arrow: [POINT; 3],
+}
+
+thread_local! {
+    static HINT: RefCell<Option<HintLook>> = const { RefCell::new(None) };
+}
+
+/// The bubble shape: rounded body plus arrow.
+fn hint_region(l: &HintLook) -> HRGN {
+    unsafe {
+        let shape = CreateRoundRectRgn(
+            l.body.left,
+            l.body.top,
+            l.body.right + 1,
+            l.body.bottom + 1,
+            l.radius,
+            l.radius,
+        );
+        let arrow = CreatePolygonRgn(&l.arrow, WINDING);
+        let _ = CombineRgn(Some(shape), Some(shape), Some(arrow), RGN_OR);
+        let _ = DeleteObject(arrow.into());
+        shape
     }
+}
+
+/// Point at the বাংলা / English button for a few seconds, above the bar
+/// (below it if the bar is at the top of the screen), never covering it.
+/// Shown once per user: remembered in the settings file.
+fn show_hint(bar: HWND) {
+    let Some((text, points, hc, mode)) = with_bar(|b| {
+        b.hint_pending = false;
+        let mode = b
+            .parts
+            .iter()
+            .find(|(p, _)| *p == Part::Mode)
+            .map(|(_, r)| *r)
+            .unwrap_or_default();
+        let text = b.words().pick(
+            "এখানে ক্লিক করে বাংলা আর ইংরেজি বদলান",
+            "Click here to switch between Bangla and English",
+        );
+        (text, b.label_points(), b.cfg().ui.high_contrast, mode)
+    }) else {
+        return;
+    };
+    save_config(|c| c.ui.top_bar_hint_shown = true);
+    // Our own change: do not reload because of it.
+    with_bar(|b| b.watcher.poll());
+
+    let d = dpi(bar);
+    let px = |v: f32| (v * d as f32 / 96.0).round() as i32;
+    let font = make_font(points, d, true, true);
+    let (tw, th) = unsafe {
+        let hdc = GetDC(Some(bar));
+        let size = text_size(hdc, font, text);
+        ReleaseDC(Some(bar), hdc);
+        size
+    };
+    let pad = px(10.0);
+    let (arrow_w, arrow_h) = (px(9.0), px(10.0));
+    let radius = px(10.0);
+    let w = tw + 2 * pad;
+    let body_h = th + 2 * pad;
+    let h = body_h + arrow_h;
+
+    let mut bar_rc = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(bar, &mut bar_rc);
+    }
+    let wa = work_area(&bar_rc);
+    let gap = px(2.0);
+    let above = bar_rc.top - h - gap >= wa.top;
+    let cx = bar_rc.left + (mode.left + mode.right) / 2;
+    let x = (cx - w / 2).min(wa.right - w).max(wa.left);
+    let y = if above {
+        bar_rc.top - h - gap
+    } else {
+        bar_rc.bottom + gap
+    };
+    let ax = (cx - x).clamp(
+        radius + arrow_w,
+        (w - radius - arrow_w).max(radius + arrow_w),
+    );
+    let (body, arrow) = if above {
+        (
+            RECT {
+                left: 0,
+                top: 0,
+                right: w,
+                bottom: body_h,
+            },
+            [
+                POINT {
+                    x: ax - arrow_w,
+                    y: body_h - 1,
+                },
+                POINT {
+                    x: ax + arrow_w,
+                    y: body_h - 1,
+                },
+                POINT { x: ax, y: h },
+            ],
+        )
+    } else {
+        (
+            RECT {
+                left: 0,
+                top: arrow_h,
+                right: w,
+                bottom: h,
+            },
+            [
+                POINT {
+                    x: ax - arrow_w,
+                    y: arrow_h + 1,
+                },
+                POINT {
+                    x: ax + arrow_w,
+                    y: arrow_h + 1,
+                },
+                POINT { x: ax, y: 0 },
+            ],
+        )
+    };
+    let pal = palette(hc);
+    let look = HintLook {
+        text: text.to_string(),
+        font,
+        bg: pal.sel_bg,
+        fg: pal.sel_text,
+        border: if hc {
+            rgb(255, 255, 255)
+        } else {
+            rgb(6, 84, 58)
+        },
+        border_w: px(2.0).max(1),
+        body,
+        radius,
+        arrow,
+    };
+    let region = hint_region(&look);
+    HINT.with(|l| *l.borrow_mut() = Some(look));
+    unsafe {
+        let hinst = GetModuleHandleW(PCWSTR::null()).ok().map(|h| h.into());
+        let Ok(hint) = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            HINT_CLASS,
+            PCWSTR::null(),
+            WS_POPUP,
+            x,
+            y,
+            w,
+            h,
+            Some(bar),
+            None,
+            hinst,
+            None,
+        ) else {
+            let _ = DeleteObject(region.into());
+            HINT.with(|l| *l.borrow_mut() = None);
+            return;
+        };
+        // The window owns the region from now on.
+        SetWindowRgn(hint, Some(region), false);
+        let _ = SetWindowPos(
+            hint,
+            Some(HWND_TOPMOST),
+            x,
+            y,
+            w,
+            h,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        with_bar(|b| b.hint = hint);
+        SetTimer(Some(bar), TIMER_HINT, HINT_MS, None);
+    }
+    log::info!("showed the first-run hint");
+}
+
+fn close_hint(bar: HWND) {
+    let Some(hint) = with_bar(|b| std::mem::take(&mut b.hint)) else {
+        return;
+    };
+    if hint.0.is_null() {
+        return;
+    }
+    unsafe {
+        let _ = KillTimer(Some(bar), TIMER_HINT);
+        let _ = DestroyWindow(hint);
+    }
+    HINT.with(|l| *l.borrow_mut() = None);
+}
+
+fn paint_hint(hwnd: HWND) {
+    unsafe {
+        let mut ps = PAINTSTRUCT::default();
+        let hdc = BeginPaint(hwnd, &mut ps);
+        HINT.with(|l| {
+            if let Some(l) = l.borrow().as_ref() {
+                let mut rc = RECT::default();
+                let _ = GetClientRect(hwnd, &mut rc);
+                fill(hdc, &rc, l.bg);
+                let shape = hint_region(l);
+                let brush = CreateSolidBrush(l.border);
+                let _ = FrameRgn(hdc, shape, brush, l.border_w, l.border_w);
+                let _ = DeleteObject(brush.into());
+                let _ = DeleteObject(shape.into());
+                draw_text(hdc, l.font, l.fg, &l.text, &l.body, DT_CENTER);
+            }
+        });
+        let _ = EndPaint(hwnd, &ps);
+    }
+}
+
+unsafe extern "system" fn hint_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    guard_proc("floating bar hint", || unsafe {
+        match msg {
+            WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+                // Clicked away: hide now (the bar's timer cleans up).
+                let _ = ShowWindow(hwnd, SW_HIDE);
+                LRESULT(0)
+            }
+            WM_PAINT => {
+                paint_hint(hwnd);
+                LRESULT(0)
+            }
+            WM_ERASEBKGND => LRESULT(1),
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    })
 }
 
 unsafe extern "system" fn on_foreground_changed(
@@ -1797,6 +2173,21 @@ unsafe extern "system" fn on_foreground_changed(
     _time: u32,
 ) {
     post_refresh(true);
+}
+
+/// The installer turns the keyboard on only for the Windows user who
+/// installed it. On a shared family computer every other user starts with
+/// the bar but without the keyboard: on their first start (no settings file
+/// yet), turn it on for them once. Someone who removes it later is left
+/// alone, because by then their settings file exists.
+fn enable_keyboard_for_new_user() {
+    if !register::is_installed() || register::is_enabled_for_current_user() {
+        return;
+    }
+    match register::enable_for_current_user() {
+        Ok(()) => log::info!("first start for this user: turned the Avro keyboard on"),
+        Err(e) => log::warn!("could not turn the Avro keyboard on for this user: {e}"),
+    }
 }
 
 /// Run the floating bar until it is closed. Returns the exit code.
@@ -1815,6 +2206,8 @@ pub fn run(at_sign_in: bool) -> i32 {
             return 0;
         }
 
+        // No settings file yet: the first start for this Windows user.
+        let first_run = Config::modified().is_none();
         let watcher = ConfigWatcher::new();
         if !watcher.config().ui.show_top_bar {
             log::info!("the floating bar is turned off");
@@ -1826,6 +2219,9 @@ pub fn run(at_sign_in: bool) -> i32 {
         }
 
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        if first_run {
+            enable_keyboard_for_new_user();
+        }
         let Ok(hinst) = GetModuleHandleW(PCWSTR::null()) else {
             return 1;
         };
@@ -1839,6 +2235,17 @@ pub fn run(at_sign_in: bool) -> i32 {
             ..Default::default()
         };
         RegisterClassExW(&wc);
+        let hint_wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DROPSHADOW,
+            lpfnWndProc: Some(hint_proc),
+            hInstance: hinst.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: HINT_CLASS,
+            ..Default::default()
+        };
+        RegisterClassExW(&hint_wc);
+        let hint_pending = !watcher.config().ui.top_bar_hint_shown;
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             CLASS,
@@ -1886,6 +2293,10 @@ pub fn run(at_sign_in: bool) -> i32 {
                 ticks: 0,
                 exe: exe_stamp(),
                 icon: None,
+                caps_lock: false,
+                caps_shown: false,
+                hint_pending,
+                hint: HWND::default(),
             })
         });
         with_bar(|b| {

@@ -5,8 +5,10 @@
 //! synchronous edit session:
 //! * the word being typed is a TSF composition (the app shows it in place),
 //! * `commit` text replaces the composition and ends it,
-//! * keys the engine does not consume (Space, Enter, ...) then continue to
-//!   the application — TSF guarantees they arrive *after* the committed text.
+//! * Space after a word is typed together with the word, in the same edit
+//!   session, so it can never land behind letters typed after it,
+//! * other keys the engine does not consume (Enter, Tab, ...) are sent to
+//!   the application again, after the committed text (see [`replay_key`]).
 //!
 //! The Bangla/English mode lives in a TSF *global compartment*, so it is the
 //! same in every application (the old Avro switched per window).
@@ -14,6 +16,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::mem::ManuallyDrop;
+use std::rc::Rc;
 use std::sync::Once;
 use std::time::{Duration, Instant};
 
@@ -22,20 +25,48 @@ use avro_core::{Engine, KeyCode, KeyInput};
 use avro_shared::config::ConfigWatcher;
 use avro_shared::{Config, UiLanguage, userdata};
 use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Variant::{VARIANT, VT_UNKNOWN};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
     SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::TextServices::*;
-use windows::Win32::UI::WindowsAndMessaging::GetMessageExtraInfo;
-use windows_core::{BOOL, ComObject, GUID, IUnknownImpl, Interface, Ref, implement};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetMessageExtraInfo, GetWindowThreadProcessId,
+};
+use windows_core::{BOOL, ComObject, GUID, IUnknown, IUnknownImpl, Interface, Ref, implement};
 
 use crate::candidate::{self, Banner, CandidateWindow, Style};
 use crate::edit;
 use crate::guids::{COMPARTMENT_MODE, COMPARTMENT_RELOAD, PRESERVED_TOGGLE};
 use crate::keys;
 use crate::langbar::{ButtonHost, LangBarButton};
-use crate::util::{guard, variant_as_i4, variant_i4, wide};
+use crate::util::{LogLimit, guard, variant_as_i4, variant_i4, warn_limited, wide};
+
+/// The settings needed while typing, copied out of the config file when it
+/// changes, so a key press never copies the whole configuration.
+#[derive(Debug, Clone, Copy, Default)]
+struct UiPrefs {
+    style: Style,
+    show_mode_banner: bool,
+}
+
+impl UiPrefs {
+    fn new(c: &Config) -> Self {
+        Self {
+            style: Style {
+                points: c.ui.text_size.candidate_points(),
+                high_contrast: c.ui.high_contrast,
+                show_typed_letters: c.ui.show_typed_letters,
+                bangla_ui: c.ui.language == UiLanguage::Bangla,
+                caps_lock: false,
+            },
+            show_mode_banner: c.ui.show_mode_banner,
+        }
+    }
+}
 
 /// Values of [`COMPARTMENT_MODE`]. Empty (never set) means Bangla.
 pub(crate) const MODE_ENGLISH: i32 = 0;
@@ -44,15 +75,21 @@ pub(crate) const MODE_BANGLA: i32 = 1;
 /// Marks key presses we re-send ourselves ("AVRO").
 const REPLAY_MAGIC: usize = 0x4156_524F;
 
+thread_local! {
+    static REPLAY_FAILURES: LogLimit = const { LogLimit::new() };
+    static EDIT_FAILURES: LogLimit = const { LogLimit::new() };
+}
+
 /// Was the key being processed re-sent by us?
 fn is_replayed_key() -> bool {
     unsafe { GetMessageExtraInfo().0 as usize == REPLAY_MAGIC }
 }
 
 /// TSF has already taken a key we claimed out of the application's queue.
-/// When the engine did not use it (Space or Enter ending a word, an
-/// unmapped key, a shortcut), send it again: it arrives *after* the text
-/// we just committed, exactly as the user typed it.
+/// When the engine did not use it (Enter or Tab ending a word, an unmapped
+/// key, a shortcut), send it again: it arrives *after* the text we just
+/// committed. It is queued behind keys already typed, so keys that just
+/// type a character (Space) are inserted as text instead.
 fn replay_key(wparam: WPARAM, lparam: LPARAM) {
     let scan = ((lparam.0 >> 16) & 0xff) as u16;
     let extended = (lparam.0 >> 24) & 1 == 1;
@@ -72,8 +109,15 @@ fn replay_key(wparam: WPARAM, lparam: LPARAM) {
             },
         },
     };
-    unsafe {
-        SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+    // Fails where Windows blocks simulated input (a program running as
+    // administrator, some sandboxed apps): the key is then lost.
+    let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+    if sent != 1 {
+        let e = windows_core::Error::from_thread();
+        warn_limited(
+            &REPLAY_FAILURES,
+            format_args!("could not send key {:#x} again: {e}", wparam.0),
+        );
     }
 }
 
@@ -101,6 +145,7 @@ pub struct TextService {
     composition_context: RefCell<Option<ITfContext>>,
     engine: RefCell<Engine>,
     config: RefCell<Option<ConfigWatcher>>,
+    ui: Cell<UiPrefs>,
     last_poll: Cell<Option<Instant>>,
     last_save: Cell<Option<Instant>>,
     candidates: RefCell<Option<CandidateWindow>>,
@@ -109,6 +154,9 @@ pub struct TextService {
     preserved: Cell<Option<(u32, u32)>>,
     eaten: RefCell<HashSet<usize>>,
     text_rect: Cell<Option<RECT>>,
+    /// The focused text field asks for a password (see
+    /// [`is_password_field`]).
+    password_context: RefCell<Option<ITfContext>>,
     /// Remembered choices are read on the first key press, not when the
     /// text service is loaded into a program.
     choices_loaded: Cell<bool>,
@@ -129,6 +177,7 @@ impl TextService {
             composition_context: RefCell::new(None),
             engine: RefCell::new(Engine::default()),
             config: RefCell::new(None),
+            ui: Cell::new(UiPrefs::new(&Config::default())),
             last_poll: Cell::new(None),
             last_save: Cell::new(None),
             candidates: RefCell::new(None),
@@ -137,26 +186,27 @@ impl TextService {
             preserved: Cell::new(None),
             eaten: RefCell::new(HashSet::new()),
             text_rect: Cell::new(None),
+            password_context: RefCell::new(None),
             choices_loaded: Cell::new(false),
         }
     }
 
-    fn cfg(&self) -> Config {
-        self.config
-            .borrow()
-            .as_ref()
-            .map(|w| w.config().clone())
-            .unwrap_or_default()
+    fn style(&self) -> Style {
+        self.ui.get().style
     }
 
-    fn style(&self) -> Style {
-        let c = self.cfg();
-        Style {
-            points: c.ui.text_size.candidate_points(),
-            high_contrast: c.ui.high_contrast,
-            show_typed_letters: c.ui.show_typed_letters,
-            bangla_ui: c.ui.language == UiLanguage::Bangla,
-        }
+    /// May we compose in this text field? Not where the application turned
+    /// the keyboard off (password boxes, read-only views: TSF's
+    /// keyboard-disabled and empty-context compartments), nor in a field
+    /// whose input scope says password. Keys then go to the application
+    /// untouched, as every Windows input method does.
+    fn may_type_into(&self, ctx: &ITfContext) -> bool {
+        let password = self
+            .password_context
+            .borrow()
+            .as_ref()
+            .is_some_and(|p| same_object(p, ctx));
+        !password && !keyboard_disabled(ctx)
     }
 
     /// Would we handle this key? Must not change any state.
@@ -215,18 +265,13 @@ impl TextService_Impl {
             return;
         }
         self.last_poll.set(Some(Instant::now()));
-        let old_typing = self
-            .config
-            .borrow()
-            .as_ref()
-            .map(|w| w.config().typing.clone());
-        let changed = {
+        let (changed, first) = {
             let mut w = self.config.borrow_mut();
             match w.as_mut() {
-                Some(w) => w.poll(),
+                Some(w) => (w.poll(), false),
                 None => {
                     *w = Some(ConfigWatcher::new());
-                    true
+                    (true, true)
                 }
             }
         };
@@ -236,7 +281,29 @@ impl TextService_Impl {
             .as_mut()
             .map(|w| w.poll_user_data())
             .unwrap_or_default();
-        if ud.words {
+        // The typing settings, if they changed. Moving the floating bar
+        // and other look settings change the file too: that must neither
+        // interrupt the word being typed nor reload the word lists in
+        // every program.
+        let typing = if changed {
+            let w = self.config.borrow();
+            w.as_ref()
+                .map(|w| &w.config().typing)
+                .filter(|t| first || *t != self.engine.borrow().settings())
+                .cloned()
+        } else {
+            None
+        };
+        if let Some(typing) = typing {
+            if self.engine.borrow().is_composing() {
+                self.finish_composition();
+            }
+            let mut e = self.engine.borrow_mut();
+            let mode = e.mode();
+            e.set_settings(typing);
+            e.set_autocorrect(userdata::autocorrect());
+            let _ = e.set_mode(mode);
+        } else if ud.words {
             self.engine
                 .borrow_mut()
                 .set_autocorrect(userdata::autocorrect());
@@ -245,21 +312,19 @@ impl TextService_Impl {
             userdata::refresh_choices(self.engine.borrow_mut().memory_mut());
         }
         if changed {
-            let cfg = self.cfg();
-            // Moving the floating bar etc. must not interrupt the word
-            // being typed; only a change of typing settings does.
-            if old_typing.as_ref() != Some(&cfg.typing) && self.engine.borrow().is_composing() {
-                self.finish_composition();
+            let Some((prefs, shortcut)) = self.config.borrow().as_ref().map(|w| {
+                (
+                    UiPrefs::new(w.config()),
+                    w.config().ui.toggle_shortcut.clone(),
+                )
+            }) else {
+                return;
+            };
+            let old = self.ui.replace(prefs);
+            self.update_preserved_key(&shortcut);
+            if old.style.bangla_ui != prefs.style.bangla_ui {
+                self.refresh_langbar();
             }
-            {
-                let mut e = self.engine.borrow_mut();
-                let mode = e.mode();
-                e.set_settings(cfg.typing.clone());
-                e.set_autocorrect(userdata::autocorrect());
-                let _ = e.set_mode(mode);
-            }
-            self.update_preserved_key(&cfg.ui.toggle_shortcut);
-            self.refresh_langbar();
         }
     }
 
@@ -328,7 +393,7 @@ impl TextService_Impl {
 
     fn refresh_langbar(&self) {
         let bangla = self.engine.borrow().mode() == InputMode::Bangla;
-        let ui_bn = self.cfg().ui.language == UiLanguage::Bangla;
+        let ui_bn = self.ui.get().style.bangla_ui;
         let lb = self.langbar.borrow().clone();
         if let Some(lb) = lb {
             lb.set_state(bangla, ui_bn);
@@ -355,7 +420,8 @@ impl TextService_Impl {
                 e.selected(),
             )
         };
-        let style = self.style();
+        let mut style = self.style();
+        style.caps_lock = keys::caps_lock_on();
         let anchor = self.anchor();
         if show && self.candidates.borrow().is_none() {
             // Created on first use: most programs never need it.
@@ -397,8 +463,16 @@ impl TextService_Impl {
             let sink: ITfCompositionSink = me.to_interface();
             me.edit(ec, &ctx, &sink, commit, &preedit)
         });
-        if let Err(e) = r {
-            log::warn!("RequestEditSession failed: {e}");
+        match r {
+            Ok(hr) if hr.is_err() => warn_limited(
+                &EDIT_FAILURES,
+                format_args!("edit session failed: {}", windows_core::Error::from(hr)),
+            ),
+            Err(e) => warn_limited(
+                &EDIT_FAILURES,
+                format_args!("RequestEditSession failed: {e}"),
+            ),
+            Ok(_) => {}
         }
         self.update_candidates();
     }
@@ -416,6 +490,7 @@ impl TextService_Impl {
     fn end_composition_with(&self, text: Option<String>) {
         let comp = self.composition.borrow_mut().take();
         let ctx = self.composition_context.borrow_mut().take();
+        self.text_rect.set(None);
         self.hide_candidates();
         let (Some(comp), Some(ctx)) = (comp, ctx) else {
             return;
@@ -437,9 +512,23 @@ impl TextService_Impl {
         }
     }
 
+    /// Is the user typing in this thread's program? The mode is shared, so
+    /// every program with the text service hears about a change.
+    fn has_focus(&self) -> bool {
+        let tm = self.thread_mgr.borrow().clone();
+        if let Some(tm) = tm
+            && unsafe { tm.IsThreadFocus() }.is_ok_and(|b| b.as_bool())
+        {
+            return true;
+        }
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), None) == GetCurrentThreadId() }
+    }
+
     fn show_mode_banner(&self) {
-        let cfg = self.cfg();
-        if !cfg.ui.show_mode_banner {
+        let ui = self.ui.get();
+        // Only the program being typed in shows it, not every program at
+        // once.
+        if !ui.show_mode_banner || !self.has_focus() {
             return;
         }
         let bangla = self.engine.borrow().mode() == InputMode::Bangla;
@@ -449,7 +538,7 @@ impl TextService_Impl {
             *self.banner.borrow_mut() = Banner::new();
         }
         if let Some(b) = self.banner.borrow().as_ref() {
-            b.show(text, anchor, cfg.ui.high_contrast);
+            b.show(text, anchor, ui.style.high_contrast);
         }
     }
 
@@ -491,6 +580,120 @@ impl TextService_Impl {
     fn on_candidate_clicked(&self, index: usize) {
         let text = self.engine.borrow_mut().commit_candidate(index);
         self.end_composition_with(text);
+    }
+
+    /// Find out (once per focus change, in a read-only edit session that
+    /// runs when the application allows) whether the field in focus asks
+    /// for a password.
+    fn check_password_field(&self, ctx: Option<ITfContext>) {
+        *self.password_context.borrow_mut() = None;
+        let Some(ctx) = ctx else {
+            return;
+        };
+        let me = self.obj();
+        let field = ctx.clone();
+        let r = edit::request(
+            &ctx,
+            self.client_id.get(),
+            TF_ES_ASYNCDONTCARE | TF_ES_READ,
+            move |ec| {
+                if is_password_field(ec, &field) {
+                    log::debug!("password field: leaving its keys alone");
+                    *me.password_context.borrow_mut() = Some(field);
+                }
+                Ok(())
+            },
+        );
+        if let Err(e) = r {
+            log::debug!("cannot read the input scope: {e}");
+        }
+    }
+}
+
+/// The same COM object (identity is the `IUnknown` pointer).
+fn same_object(a: &ITfContext, b: &ITfContext) -> bool {
+    a.as_raw() == b.as_raw()
+        || matches!(
+            (a.cast::<IUnknown>(), b.cast::<IUnknown>()),
+            (Ok(x), Ok(y)) if x == y
+        )
+}
+
+/// The application turned the keyboard off for this context, or it is an
+/// empty context (no real text field).
+fn keyboard_disabled(ctx: &ITfContext) -> bool {
+    let Ok(cm) = ctx.cast::<ITfCompartmentMgr>() else {
+        return false;
+    };
+    [
+        GUID_COMPARTMENT_KEYBOARD_DISABLED,
+        GUID_COMPARTMENT_EMPTYCONTEXT,
+    ]
+    .iter()
+    .any(|guid| unsafe {
+        cm.GetCompartment(guid)
+            .and_then(|c| c.GetValue())
+            .ok()
+            .and_then(|v| variant_as_i4(&v))
+            .is_some_and(|v| v != 0)
+    })
+}
+
+/// Does the input scope of the text at the cursor say "password"?
+fn is_password_field(ec: u32, ctx: &ITfContext) -> bool {
+    unsafe {
+        let prop = match ctx.GetAppProperty(&GUID_PROP_INPUTSCOPE) {
+            Ok(p) => p,
+            Err(_) => match ctx
+                .GetProperty(&GUID_PROP_INPUTSCOPE)
+                .and_then(|p| p.cast::<ITfReadOnlyProperty>())
+            {
+                Ok(p) => p,
+                Err(_) => return false,
+            },
+        };
+        let mut sel = [TF_SELECTION::default()];
+        let mut fetched = 0u32;
+        if ctx
+            .GetSelection(ec, TF_DEFAULT_SELECTION, &mut sel, &mut fetched)
+            .is_err()
+            || fetched == 0
+        {
+            return false;
+        }
+        let [s] = sel;
+        let Some(range) = ManuallyDrop::into_inner(s.range) else {
+            return false;
+        };
+        let Some(scope) = prop
+            .GetValue(ec, &range)
+            .ok()
+            .and_then(take_unknown)
+            .and_then(|u| u.cast::<ITfInputScope>().ok())
+        else {
+            return false;
+        };
+        let mut list = std::ptr::null_mut();
+        let mut count = 0u32;
+        if scope.GetInputScopes(&mut list, &mut count).is_err() || list.is_null() {
+            return false;
+        }
+        let password = std::slice::from_raw_parts(list, count as usize)
+            .iter()
+            .any(|s| *s == IS_PASSWORD || *s == IS_NUMERIC_PASSWORD);
+        CoTaskMemFree(Some(list as *const _));
+        password
+    }
+}
+
+/// The object in a `VT_UNKNOWN` VARIANT, taking over its reference.
+fn take_unknown(mut v: VARIANT) -> Option<IUnknown> {
+    unsafe {
+        let inner = &mut *v.Anonymous.Anonymous;
+        if inner.vt != VT_UNKNOWN {
+            return None;
+        }
+        ManuallyDrop::take(&mut inner.Anonymous.punkVal)
     }
 }
 
@@ -537,6 +740,8 @@ impl TextService {
                     .set(text_ext(ec, ctx, &c).or(self.text_rect.get()));
             }
         } else {
+            // The word is finished: popups must not appear at its old place.
+            self.text_rect.set(None);
             let existing = self.composition.borrow_mut().take();
             if let Some(c) = existing {
                 set_text(ec, ctx, &c, "")?;
@@ -629,9 +834,13 @@ fn text_ext(ec: u32, ctx: &ITfContext, comp: &ITfComposition) -> Option<RECT> {
     }
 }
 
-impl ButtonHost for TextService_Impl {
+/// What the language-bar button acts on: the text service, kept alive by
+/// this reference until `Deactivate` detaches the button.
+struct ServiceHost(ComObject<TextService>);
+
+impl ButtonHost for ServiceHost {
     fn toggle_mode(&self) {
-        self.do_toggle();
+        self.0.do_toggle();
     }
 
     fn open_settings(&self) {
@@ -669,11 +878,12 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                         }
                         let _ = ksm.UnadviseKeyEventSink(self.client_id.get());
                     }
-                    if let Some(lb) = self.langbar.borrow_mut().take()
-                        && let Ok(mgr) = tm.cast::<ITfLangBarItemMgr>()
-                    {
-                        let item: ITfLangBarItemButton = lb.to_interface();
-                        let _ = mgr.RemoveItem(&item);
+                    if let Some(lb) = self.langbar.borrow_mut().take() {
+                        lb.detach();
+                        if let Ok(mgr) = tm.cast::<ITfLangBarItemMgr>() {
+                            let item: ITfLangBarItemButton = lb.to_interface();
+                            let _ = mgr.RemoveItem(&item);
+                        }
                     }
                 }
             }
@@ -701,6 +911,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             *self.banner.borrow_mut() = None;
             *self.composition.borrow_mut() = None;
             *self.composition_context.borrow_mut() = None;
+            *self.password_context.borrow_mut() = None;
             self.client_id.set(0);
             Ok(())
         })
@@ -766,24 +977,26 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     InputMode::Bangla
                 };
                 let _ = self.engine.borrow_mut().set_mode(mode);
-            }
 
-            let cfg = self.cfg();
+                // Activated while a text field already has the focus.
+                let top = tm.GetFocus().ok().and_then(|dm| dm.GetTop().ok());
+                self.check_password_field(top);
+            }
 
             // Taskbar input-mode button.
             unsafe {
-                let host: &dyn ButtonHost = self;
-                let host: *const dyn ButtonHost = host as *const dyn ButtonHost;
                 let bangla = self.engine.borrow().mode() == InputMode::Bangla;
                 let button = ComObject::new(LangBarButton::new(
-                    host,
+                    Rc::new(ServiceHost(self.obj())),
                     bangla,
-                    cfg.ui.language == UiLanguage::Bangla,
+                    self.ui.get().style.bangla_ui,
                 ));
                 if let Ok(mgr) = tm.cast::<ITfLangBarItemMgr>() {
                     let item: ITfLangBarItemButton = button.to_interface();
                     if mgr.AddItem(&item).is_ok() {
                         *self.langbar.borrow_mut() = Some(button);
+                    } else {
+                        button.detach();
                     }
                 }
             }
@@ -808,7 +1021,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnTestKeyDown(
         &self,
-        _pic: Ref<ITfContext>,
+        pic: Ref<ITfContext>,
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> windows_core::Result<BOOL> {
@@ -816,10 +1029,15 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             if is_replayed_key() {
                 return Ok(BOOL(0));
             }
+            // No text field: nothing to type into (OnKeyDown would give the
+            // key back, and a claimed key is lost in some programs).
+            let Some(ctx) = pic.as_ref() else {
+                return Ok(BOOL(0));
+            };
             self.poll_config(false);
             let fixed = !self.engine.borrow().is_phonetic();
             let key = keys::key_input(wparam, lparam, fixed);
-            Ok(self.would_eat(&key).into())
+            Ok((self.would_eat(&key) && self.may_type_into(ctx)).into())
         })
     }
 
@@ -850,12 +1068,24 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             let Some(ctx) = pic.as_ref().cloned() else {
                 return Ok(BOOL(0));
             };
+            if !self.may_type_into(&ctx) {
+                return Ok(BOOL(0));
+            }
             if !self.choices_loaded.replace(true) {
                 self.engine
                     .borrow_mut()
                     .set_memory(userdata::load_choices());
             }
-            let result = self.engine.borrow_mut().process_key(&key);
+            let mut result = self.engine.borrow_mut().process_key(&key);
+            if !result.handled && key.code == KeyCode::Space && !key.mods.has_shortcut_modifier() {
+                // Space ending a word: type it with the word. Sent again as
+                // a key, it would arrive after letters typed meanwhile
+                // ("ami tumi" typed fast became "আমিতু মি").
+                let mut text = result.commit.take().unwrap_or_default();
+                text.push(' ');
+                result.commit = Some(text);
+                result.handled = true;
+            }
             self.apply(&ctx, result.commit, true);
             self.save_choices(false);
             if result.handled {
@@ -902,6 +1132,7 @@ impl ITfCompositionSink_Impl for TextService_Impl {
             // the text stays where it is; forget the word.
             *self.composition.borrow_mut() = None;
             *self.composition_context.borrow_mut() = None;
+            self.text_rect.set(None);
             self.engine.borrow_mut().reset();
             self.hide_candidates();
             Ok(())
@@ -920,7 +1151,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
 
     fn OnSetFocus(
         &self,
-        _focus: Ref<ITfDocumentMgr>,
+        focus: Ref<ITfDocumentMgr>,
         _prev: Ref<ITfDocumentMgr>,
     ) -> windows_core::Result<()> {
         guard("ThreadMgr OnSetFocus", || {
@@ -930,6 +1161,8 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
             }
             self.text_rect.set(None);
             self.hide_candidates();
+            let top = focus.as_ref().and_then(|dm| unsafe { dm.GetTop() }.ok());
+            self.check_password_field(top);
             Ok(())
         })
     }

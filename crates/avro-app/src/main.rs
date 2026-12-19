@@ -5,6 +5,8 @@
 //!   (`--system` when run by the Windows scheduled task / Linux timer)
 //! * `--enable-ime`        add the input method to the user's input sources
 //!   (run by the Windows installer)
+//! * `--disable-ime`       Windows: remove it from the user's keyboards again
+//!   (run by the uninstaller)
 //! * `--topbar`            Windows: the floating বাংলা / English bar
 //!   (`--topbar --at-sign-in` when Windows starts it; the user can turn that
 //!   off in the settings)
@@ -40,6 +42,17 @@ fn main() {
             std::process::exit(avro_tsf::topbar::run(has("--at-sign-in")));
         }
         #[cfg(not(windows))]
+        return;
+    }
+    if has("--disable-ime") {
+        #[cfg(windows)]
+        {
+            avro_shared::logging::init("settings");
+            match avro_tsf::register::disable_for_current_user() {
+                Ok(()) => log::info!("input method removed from the user's keyboards"),
+                Err(e) => log::warn!("could not remove the input method: {e}"),
+            }
+        }
         return;
     }
     if has("--enable-ime") {

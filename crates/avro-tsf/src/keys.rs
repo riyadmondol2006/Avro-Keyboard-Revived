@@ -12,6 +12,11 @@ fn toggled(vk: VIRTUAL_KEY) -> bool {
     unsafe { (GetKeyState(vk.0 as i32) & 1) != 0 }
 }
 
+/// Caps Lock is on (it changes the Bangla letters: "ami" gives আমী).
+pub fn caps_lock_on() -> bool {
+    toggled(VK_CAPITAL)
+}
+
 /// Current modifier state. `fixed_layout` decides whether Ctrl+Alt / Right
 /// Alt act as AltGr (fixed layouts use it for extra characters).
 pub fn modifiers(fixed_layout: bool) -> Modifiers {

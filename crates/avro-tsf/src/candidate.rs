@@ -14,20 +14,22 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::PCWSTR;
 
-use crate::util::wide_z;
+use crate::util::{guard_proc, wide_z};
 
 const CANDIDATE_CLASS: PCWSTR = windows_core::w!("AvroRevivedCandidateWindow");
 const BANNER_CLASS: PCWSTR = windows_core::w!("AvroRevivedModeBanner");
 const BANNER_TIMER: usize = 1;
 
 /// Colours and sizes, from the user's settings.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Style {
     /// Point size of suggestion text.
     pub points: f32,
     pub high_contrast: bool,
     pub show_typed_letters: bool,
     pub bangla_ui: bool,
+    /// Caps Lock is on: say so under the suggestions.
+    pub caps_lock: bool,
 }
 
 impl Default for Style {
@@ -37,6 +39,7 @@ impl Default for Style {
             high_contrast: false,
             show_typed_letters: true,
             bangla_ui: true,
+            caps_lock: false,
         }
     }
 }
@@ -87,6 +90,8 @@ struct State {
     /// y offset of the first suggestion row and the row height (pixels).
     rows_top: i32,
     row_h: i32,
+    /// Height of the Caps Lock line (0 when it is not shown).
+    caps_h: i32,
     on_click: Option<ClickHandler>,
 }
 
@@ -239,6 +244,13 @@ thread_local! {
 
 /// A cached font. `bangla` selects the Bangla face, otherwise Segoe UI.
 pub(crate) fn make_font(points: f32, dpi: i32, bangla: bool, bold: bool) -> HFONT {
+    // Vrinda (Windows 7) draws Bangla much smaller than Nirmala UI at the
+    // same point size.
+    let points = if bangla && bangla_face() == "Vrinda" {
+        points * 1.15
+    } else {
+        points
+    };
     let height = -((points * dpi as f32 / 72.0).round() as i32);
     FONTS.with(|f| {
         *f.borrow_mut()
@@ -383,7 +395,7 @@ impl CandidateWindow {
         let dpi = dpi(hwnd);
         let scale = dpi as f32 / 96.0;
         let pad = (10.0 * scale) as i32;
-        let (w, h, rows_top, row_h) = unsafe {
+        let (w, h, rows_top, row_h, caps_h) = unsafe {
             let hdc = GetDC(Some(hwnd));
             let font = make_font(style.points, dpi, true, false);
             let small = make_font((style.points * 0.7).max(11.0), dpi, false, false);
@@ -404,17 +416,32 @@ impl CandidateWindow {
             let hint = hint_text(style.bangla_ui);
             let (hw, hh) = text_size(hdc, small, hint);
             max_w = max_w.max(hw);
-            let h = top + row_h * items.len() as i32 + hh + pad;
+            let caps_h = if style.caps_lock {
+                let caps_font = caps_font(style, dpi);
+                let (cw, ch) = text_size(hdc, caps_font, caps_text(style.bangla_ui));
+                max_w = max_w.max(cw);
+                ch + pad / 3
+            } else {
+                0
+            };
+            let h = top + row_h * items.len() as i32 + caps_h + hh + pad;
             ReleaseDC(Some(hwnd), hdc);
-            (max_w + 2 * pad + (24.0 * scale) as i32, h, top, row_h)
+            (
+                max_w + 2 * pad + (24.0 * scale) as i32,
+                h,
+                top,
+                row_h,
+                caps_h,
+            )
         };
         with_state(hwnd, |st| {
             st.roman = roman.to_string();
             st.items = items.to_vec();
             st.selected = selected.min(items.len() - 1);
-            st.style = style.clone();
+            st.style = *style;
             st.rows_top = rows_top;
             st.row_h = row_h;
+            st.caps_h = caps_h;
         });
         let (x, y) = place(&anchor, w, h, (4.0 * scale) as i32);
         unsafe {
@@ -442,6 +469,27 @@ impl Drop for CandidateWindow {
     }
 }
 
+fn caps_text(bangla: bool) -> &'static str {
+    if bangla {
+        "Caps Lock চালু আছে"
+    } else {
+        "Caps Lock is on"
+    }
+}
+
+fn caps_font(style: &Style, dpi: i32) -> HFONT {
+    make_font((style.points * 0.7).max(11.0), dpi, style.bangla_ui, true)
+}
+
+/// Dark amber on white (readable), yellow in high contrast.
+fn caps_color(high_contrast: bool) -> COLORREF {
+    if high_contrast {
+        rgb(255, 255, 0)
+    } else {
+        rgb(150, 82, 0)
+    }
+}
+
 fn hint_text(bangla: bool) -> &'static str {
     if bangla {
         "↑ ↓ বেছে নিন  ·  Space লিখুন"
@@ -456,7 +504,7 @@ unsafe extern "system" fn candidate_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    unsafe {
+    guard_proc("candidate window", || unsafe {
         match msg {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_SETCURSOR => {
@@ -493,7 +541,7 @@ unsafe extern "system" fn candidate_proc(
             WM_ERASEBKGND => LRESULT(1),
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
-    }
+    })
 }
 
 fn paint_candidates(hwnd: HWND) {
@@ -565,7 +613,24 @@ fn paint_candidates(hwnd: HWND) {
                     DT_LEFT,
                 );
             }
-            let hint_top = st.rows_top + st.items.len() as i32 * st.row_h;
+            let mut hint_top = st.rows_top + st.items.len() as i32 * st.row_h;
+            if st.caps_h > 0 {
+                let cr = RECT {
+                    left: pad,
+                    top: hint_top,
+                    right: rc.right - pad,
+                    bottom: hint_top + st.caps_h,
+                };
+                draw_text(
+                    mem,
+                    caps_font(&st.style, dpi),
+                    caps_color(st.style.high_contrast),
+                    caps_text(st.style.bangla_ui),
+                    &cr,
+                    DT_LEFT,
+                );
+                hint_top += st.caps_h;
+            }
             let hr = RECT {
                 left: pad,
                 top: hint_top,
@@ -649,7 +714,7 @@ unsafe extern "system" fn banner_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    unsafe {
+    guard_proc("mode banner", || unsafe {
         match msg {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_TIMER => {
@@ -676,7 +741,7 @@ unsafe extern "system" fn banner_proc(
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
-    }
+    })
 }
 
 /// Screen rectangle of the caret in the focused window of this thread, if

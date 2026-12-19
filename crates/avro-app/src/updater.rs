@@ -10,7 +10,8 @@
 //! Installation per platform:
 //! * **Windows** — the Inno Setup installer is run silently. Updates are
 //!   normally applied by a daily scheduled task running as SYSTEM (created
-//!   by the installer), so no administrator prompt appears.
+//!   by the installer), so no administrator prompt appears. That task waits
+//!   for the installer and puts the previous program back if it fails.
 //! * **macOS** — the app bundle is replaced in place and the input method is
 //!   re-installed; a per-user LaunchAgent runs the daily check.
 //! * **Linux** — the matching .deb/.rpm is installed by a daily systemd
@@ -180,6 +181,7 @@ fn check_api() -> Result<Check, String> {
 
 /// Check GitHub for a newer version. Blocking (run it off the UI thread).
 pub fn check() -> Result<Check, String> {
+    clear_downloads();
     match check_manifest() {
         Ok(c) => Ok(c),
         Err(e) => {
@@ -342,12 +344,7 @@ pub fn download_verified(
     let want =
         expected_hash(&sums, &asset.name).ok_or("the file is missing from the checksum list")?;
 
-    let dir = avro_shared::paths::updates_dir().ok_or("no place to store the download")?;
-    let dir = if is_system_mode() {
-        system_updates_dir()
-    } else {
-        dir
-    };
+    let dir = downloads_dir().ok_or("no place to store the download")?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dest = dir.join(&asset.name);
     download(&asset.browser_download_url, &dest, asset.size, progress)?;
@@ -376,6 +373,63 @@ pub fn set_system_mode(on: bool) {
 
 fn is_system_mode() -> bool {
     SYSTEM_MODE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Where downloaded updates are kept.
+fn downloads_dir() -> Option<PathBuf> {
+    if is_system_mode() {
+        Some(system_updates_dir())
+    } else {
+        avro_shared::paths::updates_dir()
+    }
+}
+
+/// Delete installers left from earlier updates (each is several megabytes;
+/// nothing else ever removes them). Files still in use, like an installer
+/// that is running right now, cannot be deleted and are skipped.
+fn clear_downloads() {
+    let Some(entries) = downloads_dir().and_then(|d| fs::read_dir(d).ok()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() && path.file_name().is_some_and(|n| n != LOCK_FILE) {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+const LOCK_FILE: &str = "update.lock";
+
+/// Held while an automatic update runs (see [`lock`]).
+pub struct UpdateLock(#[allow(dead_code)] Option<fs::File>);
+
+/// Only one automatic update at a time: on Windows the daily task and the
+/// task after start-up may run together, and two installers at once would
+/// fight over the program file. `None` if another update is running.
+pub fn lock() -> Option<UpdateLock> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = downloads_dir()?;
+        let _ = fs::create_dir_all(&dir);
+        // No sharing: a second process cannot open the file until the first
+        // one exits (Windows closes it even if the process is killed).
+        match fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .open(dir.join(LOCK_FILE))
+        {
+            Ok(f) => Some(UpdateLock(Some(f))),
+            Err(e) if e.raw_os_error() == Some(32) => None, // ERROR_SHARING_VIOLATION
+            // Cannot lock (e.g. no permission): carry on as before.
+            Err(_) => Some(UpdateLock(None)),
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    Some(UpdateLock(None))
 }
 
 fn system_updates_dir() -> PathBuf {
@@ -488,43 +542,111 @@ pub fn linux_package_kind() -> Option<LinuxPkg> {
     }
 }
 
+/// How long an update may take before the SYSTEM task stops waiting.
+#[cfg(target_os = "windows")]
+const INSTALLER_TIME_LIMIT: Duration = Duration::from_secs(30 * 60);
+
 #[cfg(target_os = "windows")]
 fn platform_install(file: &Path) -> Result<Installed, String> {
-    // A running .exe cannot be overwritten but it can be renamed: move this
-    // program aside so the installer can put the new version in place.
-    let moved = std::env::current_exe().ok().and_then(|exe| {
-        let old = exe.with_extension("exe.old");
-        let _ = fs::remove_file(&old);
-        fs::rename(&exe, &old).ok().map(|_| (exe, old))
-    });
-    let mut cmd = std::process::Command::new(file);
-    // SYSTEM task: no window at all. The user clicked "Install": show
-    // progress (Windows asks for permission first).
-    cmd.arg(if is_system_mode() {
-        "/VERYSILENT"
+    if is_system_mode() {
+        install_as_system(file)
     } else {
-        "/SILENT"
-    });
-    cmd.args(["/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/UPDATE=1"]);
-    match cmd.spawn() {
-        Ok(_) => Ok(if is_system_mode() {
-            Installed::Done
-        } else {
-            Installed::InstallerStarted
-        }),
-        Err(e) => {
-            if let Some((exe, old)) = moved {
-                let _ = fs::rename(old, exe);
+        start_installer_for_user(file)
+    }
+}
+
+/// The user clicked "Install" in the settings window. Inno Setup's setup.exe
+/// starts as the user and asks for administrator permission itself (so a
+/// plain start works; it does not need "run as administrator"). It closes
+/// the floating bar and replaces this program after this window has closed;
+/// `/RELAUNCH=1` makes it start the bar again, which a silent install would
+/// otherwise skip.
+///
+/// This program is not moved aside here: without administrator rights it
+/// cannot be (it lives in Program Files), and a moved program that nobody
+/// waits for would be lost if the user cancels the installer.
+#[cfg(target_os = "windows")]
+fn start_installer_for_user(file: &Path) -> Result<Installed, String> {
+    std::process::Command::new(file)
+        .args([
+            "/SILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/SP-",
+            "/UPDATE=1",
+            "/RELAUNCH=1",
+        ])
+        .spawn()
+        .map(|_| Installed::InstallerStarted)
+        .map_err(|e| format!("could not start the installer: {e}"))
+}
+
+/// The daily SYSTEM task. Nobody is watching, so wait for the installer and
+/// make sure the program is still there afterwards: the scheduled tasks and
+/// the sign-in entry all start it.
+#[cfg(target_os = "windows")]
+fn install_as_system(file: &Path) -> Result<Installed, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
+    let old = exe.with_extension("exe.old");
+    // A running .exe cannot be overwritten but it can be renamed: move this
+    // program (and the floating bars started from it) aside so the installer
+    // can put the new version in place.
+    let _ = fs::remove_file(&old);
+    let moved = fs::rename(&exe, &old).is_ok();
+    let result = run_installer(file);
+    if result.is_ok() && exe.exists() {
+        let _ = fs::remove_file(file);
+        return Ok(Installed::Done);
+    }
+    // Failed, cancelled or killed: put the previous version back.
+    if moved && !exe.exists() {
+        match fs::rename(&old, &exe) {
+            Ok(()) => log::info!("the update failed; the previous version was put back"),
+            Err(e) => log::error!("could not put back {}: {e}", exe.display()),
+        }
+    }
+    Err(match result {
+        Err(e) => e,
+        Ok(()) => "the installer finished but the program is missing".into(),
+    })
+}
+
+/// Run the installer silently and wait for it.
+#[cfg(target_os = "windows")]
+fn run_installer(file: &Path) -> Result<(), String> {
+    let mut child = std::process::Command::new(file)
+        .args([
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/SP-",
+            "/UPDATE=1",
+        ])
+        .spawn()
+        .map_err(|e| format!("could not start the installer: {e}"))?;
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => return Err(format!("the installer failed ({status})")),
+            Ok(None) if started.elapsed() > INSTALLER_TIME_LIMIT => {
+                let _ = child.kill();
+                return Err("the installer did not finish in time".into());
             }
-            Err(format!("could not start the installer: {e}"))
+            Ok(None) => std::thread::sleep(Duration::from_millis(500)),
+            Err(e) => return Err(format!("lost track of the installer: {e}")),
         }
     }
 }
 
-/// Remove the copy left behind by a previous update (see `platform_install`).
+/// Remove the copy left behind by a previous update (see
+/// `install_as_system`), but only when the program itself is in place: if
+/// an update was cut short, that copy may be the only one left.
 #[cfg(target_os = "windows")]
 pub fn cleanup_previous_update() {
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = std::env::current_exe()
+        && exe.is_file()
+    {
         let _ = fs::remove_file(exe.with_extension("exe.old"));
     }
 }
