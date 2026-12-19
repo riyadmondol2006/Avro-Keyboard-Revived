@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1
+
+### Fixed
+- Update checks no longer fail when many people share one internet address (common with mobile and
+  home internet): the version information is now read from the release's own `latest.json` file instead
+  of the rate-limited GitHub API.
+
 ## 1.0.0
 
 The first release of **Avro Keyboard Revived** — a cross-platform rewrite of Avro Keyboard in Rust.
