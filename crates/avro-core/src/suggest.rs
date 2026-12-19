@@ -74,6 +74,8 @@ impl ChoiceMemory {
     /// header, then `english bangla` per line).
     pub fn parse(text: &str) -> Self {
         let mut map = HashMap::new();
+        // The original saved this file as UTF-8 *with* a byte order mark.
+        let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
         for line in text.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with("//") {
@@ -467,6 +469,15 @@ mod tests {
             bad.len(),
             &bad[..bad.len().min(10)]
         );
+    }
+
+    #[test]
+    fn memory_parses_original_file_with_bom() {
+        let m = ChoiceMemory::parse(
+            "\u{FEFF}// Avro Phonetic Candidate Selection Options (Do not remove this line)\r\nkemon কেমোন\r\n",
+        );
+        assert_eq!(m.len(), 1);
+        assert_eq!(m.get("kemon"), Some("কেমোন"));
     }
 
     #[test]

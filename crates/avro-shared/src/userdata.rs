@@ -8,7 +8,7 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -186,10 +186,243 @@ pub fn refresh_choices(memory: &mut ChoiceMemory) {
     }
 }
 
+// ---- import from the original Avro Keyboard ------------------------------
+
+/// The original's auto-correct list (built-in entries plus the user's).
+const ORIGINAL_WORDS: &str = "autodict.dct";
+/// The original's remembered suggestion choices.
+const ORIGINAL_CHOICES: &str = "CandidateOptions.dat";
+
+/// What [`import_original_avro`] added.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ImportReport {
+    /// Autocorrect words added to "my words".
+    pub words_added: usize,
+    /// Remembered suggestion choices added.
+    pub choices_added: usize,
+}
+
+/// Find the folder with the original Avro Keyboard's user files
+/// (`autodict.dct`, `CandidateOptions.dat`), so they can be imported.
+///
+/// The installed Avro Keyboard 5 keeps them in `%ProgramData%\Avro
+/// Keyboard\`; older versions and the portable edition kept them next to
+/// the program (with Windows redirecting writes to
+/// `%LOCALAPPDATA%\VirtualStore\...`). When several folders exist, the one
+/// changed most recently wins. Always `None` on other systems.
+pub fn find_original_avro() -> Option<PathBuf> {
+    newest_avro_dir(original_avro_candidates())
+}
+
+#[cfg(windows)]
+fn original_avro_candidates() -> Vec<PathBuf> {
+    use std::env::var_os;
+    const DIR: &str = "Avro Keyboard";
+    let var = |name: &str| var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let mut out = Vec::new();
+    if let Some(p) = var("ProgramData") {
+        out.push(p.join(DIR));
+    }
+    if let Some(p) = var("APPDATA") {
+        out.push(p.join(DIR));
+    }
+    let program_files: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
+        .into_iter()
+        .filter_map(var)
+        .collect();
+    if let Some(local) = var("LOCALAPPDATA") {
+        let store = local.join("VirtualStore");
+        for name in ["Program Files", "Program Files (x86)"] {
+            out.push(store.join(name).join(DIR));
+        }
+        for pf in &program_files {
+            if let Some(name) = pf.file_name() {
+                out.push(store.join(name).join(DIR));
+            }
+        }
+    }
+    // Install folders (portable edition, Avro Keyboard 4).
+    for pf in &program_files {
+        out.push(pf.join(DIR));
+    }
+    out.dedup();
+    out
+}
+
+#[cfg(not(windows))]
+fn original_avro_candidates() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// The candidate whose Avro files were changed last.
+fn newest_avro_dir(candidates: Vec<PathBuf>) -> Option<PathBuf> {
+    candidates
+        .into_iter()
+        .filter_map(|dir| {
+            let newest = [ORIGINAL_WORDS, ORIGINAL_CHOICES]
+                .iter()
+                .filter_map(|f| fs::metadata(dir.join(f)).ok())
+                .filter(|m| m.is_file())
+                .map(|m| m.modified().unwrap_or(std::time::UNIX_EPOCH))
+                .max()?;
+            Some((newest, dir))
+        })
+        // On a tie the earlier (more likely) candidate wins.
+        .reduce(|best, x| if x.0 > best.0 { x } else { best })
+        .map(|(_, dir)| dir)
+}
+
+/// Import the user's own autocorrect words and remembered choices from the
+/// original Avro Keyboard folder `dir` (see [`find_original_avro`]).
+///
+/// Only autocorrect entries that differ from the built-in list are added
+/// to "my words", and the user's existing words and choices always win, so
+/// running it twice adds nothing the second time. Nothing is written if a
+/// file cannot be read. Running input methods pick the changes up
+/// themselves; a settings window must reload its lists afterwards
+/// ([`try_load_user_autocorrect`], [`try_load_choices`]).
+pub fn import_original_avro(dir: &Path) -> Result<ImportReport, String> {
+    let words = paths::user_autocorrect_file().ok_or("no data directory")?;
+    let choices = paths::choices_file().ok_or("no data directory")?;
+    let report = import_into(dir, &words, &choices)?;
+    if report.words_added > 0 {
+        // The words file now holds what was read just now.
+        USER_WORDS_UNREADABLE.store(false, Ordering::Relaxed);
+    }
+    Ok(report)
+}
+
+fn import_into(dir: &Path, words_path: &Path, choices_path: &Path) -> Result<ImportReport, String> {
+    let read = |name: &str| {
+        let p = dir.join(name);
+        read_optional(&p).map_err(|e| format!("{}: {e}", p.display()))
+    };
+    let old_words = read(ORIGINAL_WORDS)?;
+    let old_choices = read(ORIGINAL_CHOICES)?;
+    if old_words.is_none() && old_choices.is_none() {
+        return Err(format!("no Avro Keyboard files in {}", dir.display()));
+    }
+    // Read everything first: an unreadable file stops the import before
+    // anything is written.
+    let mut words =
+        read_user_autocorrect(words_path).map_err(|e| format!("{}: {e}", words_path.display()))?;
+    let mut choices =
+        read_choices(choices_path).map_err(|e| format!("{}: {e}", choices_path.display()))?;
+
+    let mut report = ImportReport::default();
+    if let Some(text) = old_words {
+        let builtin = AutoCorrect::builtin();
+        let mut known: std::collections::HashSet<String> =
+            words.iter().map(|(k, _)| k.clone()).collect();
+        for (from, to) in autocorrect::parse(&text) {
+            if builtin.get(&from) == Some(to.as_str()) || !known.insert(from.clone()) {
+                continue;
+            }
+            words.push((from, to));
+            report.words_added += 1;
+        }
+    }
+    if let Some(text) = old_choices {
+        let old = ChoiceMemory::parse(&text);
+        let mut new: Vec<(&str, &str)> = old
+            .entries()
+            .filter(|(k, _)| choices.get(k).is_none())
+            .collect();
+        new.sort();
+        for (k, v) in new {
+            choices.set(k, v);
+            report.choices_added += 1;
+        }
+    }
+    if report.words_added > 0 {
+        write_atomic(words_path, autocorrect::serialize(&words).as_bytes())
+            .map_err(|e| format!("{}: {e}", words_path.display()))?;
+    }
+    if report.choices_added > 0 {
+        write_atomic(choices_path, choices.serialize().as_bytes())
+            .map_err(|e| format!("{}: {e}", choices_path.display()))?;
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::tests::temp_dir;
+
+    #[test]
+    fn imports_original_avro_files() {
+        let dir = temp_dir("import");
+        let old = dir.join("Avro Keyboard");
+        fs::create_dir(&old).unwrap();
+        // The original's list: built-in entries plus the user's own (one of
+        // them changes a built-in entry, one clashes with "my words").
+        let mut dct = String::from("/ Avro Phonetic Autocorrect dictionary\r\n");
+        dct.push_str("abhishek obhiShek\r\nabong ebong\r\n");
+        dct.push_str("riyad riyaD\r\nkothay kothay\r\nmine mIne\r\n");
+        fs::write(old.join(ORIGINAL_WORDS), dct).unwrap();
+        // UTF-8 with BOM, like the original wrote it.
+        let dat = "\u{FEFF}// Avro Phonetic Candidate Selection Options (Do not remove this line)\r\n\
+                   kemon কেমোন\r\nami আমি\r\n";
+        fs::write(old.join(ORIGINAL_CHOICES), dat).unwrap();
+
+        let words = dir.join("my-autocorrect.txt");
+        let choices = dir.join("remembered-choices.txt");
+        write_user_autocorrect(&words, &[("mine".into(), "mAin".into())]).unwrap();
+        let mut mem = ChoiceMemory::default();
+        mem.set("ami", "আমী");
+        save_choices_to(&choices, &mut mem).unwrap();
+
+        let r = import_into(&old, &words, &choices).unwrap();
+        assert_eq!(
+            r,
+            ImportReport {
+                // riyad and kothay; not abhishek or abong (same as the
+                // built-in list), not mine (already one of my words).
+                words_added: 2,
+                choices_added: 1,
+            }
+        );
+        let mine = read_user_autocorrect(&words).unwrap();
+        assert!(mine.contains(&("riyad".into(), "riyaD".into())));
+        assert!(mine.contains(&("mine".into(), "mAin".into())));
+        assert_eq!(mine.len(), 3);
+        let remembered = read_choices(&choices).unwrap();
+        assert_eq!(remembered.get("kemon"), Some("কেমোন"));
+        assert_eq!(remembered.get("ami"), Some("আমী"), "my choice wins");
+
+        // Safe to run twice.
+        assert_eq!(
+            import_into(&old, &words, &choices).unwrap(),
+            ImportReport::default()
+        );
+        assert_eq!(read_user_autocorrect(&words).unwrap().len(), 3);
+
+        // Finding the folder: the most recently changed one wins.
+        let other = dir.join("VirtualStore");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join(ORIGINAL_WORDS), "abong ebong\n").unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        fs::File::options()
+            .write(true)
+            .open(other.join(ORIGINAL_WORDS))
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        let empty = dir.join("nothing");
+        let found = newest_avro_dir(vec![empty.clone(), old.clone(), other.clone()]);
+        assert_eq!(found, Some(other));
+        assert_eq!(newest_avro_dir(vec![empty.clone()]), None);
+        assert!(import_into(&empty, &words, &choices).is_err());
+        #[cfg(not(windows))]
+        assert_eq!(find_original_avro(), None);
+
+        // A "my words" file that cannot be read stops the import.
+        let blocked = dir.join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        assert!(import_into(&old, &blocked, &choices).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn unreadable_choices_file_is_not_replaced() {
