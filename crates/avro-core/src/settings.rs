@@ -61,8 +61,9 @@ impl Default for EngineSettings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FixedOptions {
-    /// Typing a kar right after hasanta (or at the start of a word) forms the
-    /// full vowel automatically. Original Avro: "VowelFormating".
+    /// Typing a kar at the start of a word forms the full vowel
+    /// automatically (a kar typed right after hasanta always forms the
+    /// full vowel, as in the original). Original Avro: "VowelFormating".
     pub automatic_vowel_forming: bool,
     /// Typing reph after a consonant moves it in front of the consonant
     /// (old typewriter style). Original Avro: "OldStyleReph".
@@ -72,6 +73,8 @@ pub struct FixedOptions {
     /// Type kars *before* the consonant, like old Bijoy-style typing.
     /// Original Avro: "FullOldStyleTyping".
     pub full_old_style_typing: bool,
+    /// Number-pad keys type Bangla digits (০১২…) instead of English digits.
+    pub numpad_bangla: bool,
 }
 
 impl Default for FixedOptions {
@@ -81,6 +84,7 @@ impl Default for FixedOptions {
             old_style_reph: true,
             fix_chandra_position: true,
             full_old_style_typing: false,
+            numpad_bangla: true,
         }
     }
 }

@@ -106,7 +106,11 @@ impl Engine {
         self.fixed = if settings.layout == PHONETIC_LAYOUT_ID {
             None
         } else {
-            fixed::builtin_layout(&settings.layout).map(|l| FixedEngine::new(l, settings.fixed))
+            fixed::builtin_layout(&settings.layout).map(|l| {
+                let mut f = FixedEngine::new(l, settings.fixed);
+                f.set_numpad_bangla(settings.fixed.numpad_bangla);
+                f
+            })
         };
         self.settings = settings;
     }
@@ -275,6 +279,9 @@ impl Engine {
                 if composing {
                     KeyResult::commit_and_consume(self.flush())
                 } else {
+                    // Drop any pending state (e.g. a kar waiting for its
+                    // consonant in old-style typing).
+                    self.reset();
                     KeyResult::pass()
                 }
             }
