@@ -1,5 +1,9 @@
-//! Unicode -> Bijoy (ANSI, SutonnyMJ-compatible) converter.
-//! Port of `clsUnicodeToBijoy2000.pas` (`TUnicodeToBijoy2000.Convert`).
+//! Bijoy (ANSI, SutonnyMJ-compatible) <-> Unicode converters.
+//!
+//! [`unicode_to_bijoy`] is a port of `clsUnicodeToBijoy2000.pas`
+//! (`TUnicodeToBijoy2000.Convert`). [`bijoy_to_unicode`] goes the other way,
+//! for old documents typed with Bijoy, and is built from the same glyph
+//! tables.
 //!
 //! Bijoy fonts put their glyphs on Windows-1252 code points. Like the
 //! original (which sent UTF-16 text), the result holds the *Unicode*
@@ -729,6 +733,412 @@ fn final_touch(s: String) -> String {
     replace_str(s, "R\u{2026}", "R\u{201E}")
 }
 
+// ---- Bijoy -> Unicode ------------------------------------------------------
+
+/// What a Bijoy glyph is, for putting the characters back in Unicode order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Glyph {
+    /// ি ে ৈ: written *before* the consonant cluster in Bijoy.
+    PreKar,
+    /// র্ (reph): written *after* the consonant cluster in Bijoy.
+    Reph,
+    /// Left part of a conjunct (consonant without its hasanta, e.g. `¯` স).
+    Half,
+    /// A consonant or a conjunct with its own glyph.
+    Cons,
+    /// Right part of a conjunct, starting with hasanta (e.g. `—` ্ত, `ª` ্র).
+    Phala,
+    /// The visible hasanta `&`.
+    Hasanta,
+    /// Signs written after the consonant: া ী ু ূ ৃ ৗ ং ঃ ঁ.
+    Kar,
+    /// Anything else: vowels, digits, punctuation, spaces.
+    Other,
+}
+
+/// Glyph sequences that mean something else than their parts: the
+/// forward converter's `FinalTouch` quirks, and র + ZWJ + ্য.
+#[rustfmt::skip]
+const REVERSE_SPECIAL: &[(&str, &str, Glyph)] = &[
+    ("Av", "\u{986}", Glyph::Other),                    // আ
+    ("n\u{153}", "\u{9B9}\u{9CD}\u{9A3}", Glyph::Cons), // হ্ণ (FinalTouch)
+    ("K\u{E8}", "\u{995}\u{9CD}\u{9A8}", Glyph::Cons),  // ক্ন (FinalTouch)
+    ("i\u{A8}", "\u{9B0}\u{200D}\u{9CD}\u{9AF}", Glyph::Cons), // র‍্য
+];
+
+/// Glyphs real SutonnyMJ text uses that the forward converter never writes.
+#[rustfmt::skip]
+const REVERSE_EXTRA: &[(char, &str, Glyph)] = &[
+    ('\u{FA}', "\u{9CD}\u{9AA}", Glyph::Phala), // ú: ্প (ম্প, স্প, ষ্প)
+    ('\u{D4}', "\u{2018}", Glyph::Other),       // Ô: ‘
+    ('\u{D5}', "\u{2019}", Glyph::Other),       // Õ: ’
+    ('\u{D1}', "\u{2014}", Glyph::Other),       // Ñ: dash
+];
+
+/// One glyph (or glyph sequence) -> its Unicode text and role.
+fn reverse_table() -> &'static std::collections::HashMap<String, (String, Glyph)> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static TABLE: OnceLock<HashMap<String, (String, Glyph)>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut t: HashMap<String, (String, Glyph)> = HashMap::new();
+        let mut add = |bijoy: String, unicode: String, kind: Glyph| {
+            t.entry(bijoy).or_insert((unicode, kind));
+        };
+        for &(b, u, k) in REVERSE_SPECIAL {
+            add(b.into(), u.into(), k);
+        }
+        for (u, b) in VOWELS {
+            add(b.into(), u.to_string(), Glyph::Other);
+        }
+        for (u, b) in CONSONANTS {
+            add(b.to_string(), u.to_string(), Glyph::Cons);
+        }
+        for &(u, b) in FULL_FORMS {
+            let kind = match u {
+                "\u{982}" | "\u{983}" | "\u{981}" => Glyph::Kar, // ং ঃ ঁ
+                _ if u.chars().count() > 1 => Glyph::Cons,       // conjuncts
+                _ => Glyph::Other,                               // digits, ৎ, ৳, ।
+            };
+            add(b.to_string(), u.into(), kind);
+        }
+        let s = |c: char| c.to_string();
+        let kars: &[(char, char, Glyph)] = &[
+            ('w', B_IKAR, Glyph::PreKar),
+            (A_EKAR1, B_EKAR, Glyph::PreKar),
+            (A_EKAR2, B_EKAR, Glyph::PreKar),
+            (A_OIKAR1, B_OIKAR, Glyph::PreKar),
+            (A_OIKAR2, B_OIKAR, Glyph::PreKar),
+            ('v', B_AAKAR, Glyph::Kar),
+            (A_IIKAR, B_IIKAR, Glyph::Kar),
+            (A_UKAR1, B_UKAR, Glyph::Kar),
+            (A_UKAR2, B_UKAR, Glyph::Kar),
+            (A_UKAR3, B_UKAR, Glyph::Kar),
+            (A_UKAR4, B_UKAR, Glyph::Kar),
+            (A_UUKAR1, B_UUKAR, Glyph::Kar),
+            (A_UUKAR2, B_UUKAR, Glyph::Kar),
+            (A_UUKAR3, B_UUKAR, Glyph::Kar),
+            (A_RRIKAR1, B_RRIKAR, Glyph::Kar),
+            (A_RRIKAR2, B_RRIKAR, Glyph::Kar),
+            (A_OUKAR, B_LENGTH_MARK, Glyph::Kar),
+        ];
+        for &(b, u, k) in kars {
+            add(s(b), s(u), k);
+        }
+        // Consonant + kar with one glyph.
+        let joined: &[(char, &str)] = &[
+            (A_G_UKAR, "\u{997}\u{9C1}"),      // গু
+            (A_SH_UKAR, "\u{9B6}\u{9C1}"),     // শু
+            (A_H_UKAR, "\u{9B9}\u{9C1}"),      // হু
+            (A_H_RRIKAR, "\u{9B9}\u{9C3}"),    // হৃ
+            (A_K_R, "\u{995}\u{9CD}\u{9B0}"),  // ক্র
+            (A_BH_R, "\u{9AD}\u{9CD}\u{9B0}"), // ভ্র
+            (A_T_R, "\u{9A4}\u{9CD}\u{9B0}"),  // ত্র
+        ];
+        for &(b, u) in joined {
+            add(s(b), u.into(), Glyph::Cons);
+        }
+        let halves: &[(char, char)] = &[
+            (A_M_1H, B_M),
+            (A_SS_1H, B_SS),
+            (A_S_1H_1, B_S),
+            (A_N_1H_1, B_N),
+            (A_N_1H_2, B_N),
+            (A_D_1H_1, B_D),
+            (A_D_1H_2, B_D),
+            (A_C_1H, B_C),
+            (A_NGA_1H, B_NGA),
+        ];
+        for &(b, u) in halves {
+            add(s(b), s(u), Glyph::Half);
+        }
+        let h = |c: char| format!("{B_HASANTA}{c}");
+        let phalas: &[(char, String)] = &[
+            (A_B_2H_1, h(B_B)),
+            (A_B_2H_2, h(B_B)),
+            (A_B_2H_3, h(B_B)),
+            (A_B_2H_4, h(B_B)),
+            (A_BH_2H, h(B_BH)),
+            (A_M_2H_1, h(B_M)),
+            (A_M_2H_2, h(B_M)),
+            (A_ZFOLA, h(B_Z)),
+            (A_RFOLA_1, h(B_R)),
+            (A_RFOLA_2, h(B_R)),
+            (A_RFOLA_3, h(B_R)),
+            (A_L_2H_1, h(B_L)),
+            (A_L_2H_3, h(B_L)),
+            (A_NN_2H_1, h(B_NN)),
+            (A_NN_2H_2, h(B_N)),
+            (A_T_2H, h(B_T)),
+            (A_TH_2H, h(B_TH)),
+            (A_K_2H, h(B_K)),
+            (A_T_UKAR_2H, format!("{B_HASANTA}{B_T}{B_UKAR}")),
+            (A_K_R_2H, format!("{B_HASANTA}{B_K}{B_HASANTA}{B_R}")),
+            (A_BH_R_2H, format!("{B_HASANTA}{B_BH}{B_HASANTA}{B_R}")),
+            (A_T_R_2H, format!("{B_HASANTA}{B_T}{B_HASANTA}{B_R}")),
+        ];
+        for (b, u) in phalas {
+            add(s(*b), u.clone(), Glyph::Phala);
+        }
+        for &(b, u, k) in REVERSE_EXTRA {
+            add(s(b), u.into(), k);
+        }
+        add(s(A_REPH), format!("{B_R}{B_HASANTA}"), Glyph::Reph);
+        add(s(A_HASANTA), format!("{B_HASANTA}{ZWNJ}"), Glyph::Hasanta);
+        add(s(A_START_DOUBLE_QUOTE), s('\u{201C}'), Glyph::Other);
+        add(s(A_END_DOUBLE_QUOTE), s('\u{201D}'), Glyph::Other);
+        t
+    })
+}
+
+/// Text decoded as Latin-1 instead of Windows-1252 has C1 control
+/// characters where Bijoy glyphs should be.
+fn cp1252(c: char) -> char {
+    const C1: [char; 32] = [
+        '\u{20AC}', '\u{81}', '\u{201A}', '\u{192}', '\u{201E}', '\u{2026}', '\u{2020}',
+        '\u{2021}', '\u{2C6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8D}', '\u{17D}',
+        '\u{8F}', '\u{90}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}',
+        '\u{2014}', '\u{2DC}', '\u{2122}', '\u{161}', '\u{203A}', '\u{153}', '\u{9D}', '\u{17E}',
+        '\u{178}',
+    ];
+    match c {
+        '\u{80}'..='\u{9F}' => C1[c as usize - 0x80],
+        _ => c,
+    }
+}
+
+/// Split Bijoy text into glyphs, longest match first.
+fn bijoy_glyphs(text: &str) -> Vec<(String, Glyph)> {
+    let table = reverse_table();
+    let v: Vec<char> = text.chars().map(cp1252).collect();
+    let mut out = Vec::with_capacity(v.len());
+    let mut i = 0;
+    while i < v.len() {
+        let found = (1..=2).rev().find_map(|n| {
+            let key: String = v.get(i..i + n)?.iter().collect();
+            table.get(&key).map(|(u, k)| (n, u.clone(), *k))
+        });
+        match found {
+            Some((n, u, k)) => {
+                out.push((u, k));
+                i += n;
+            }
+            None => {
+                out.push((v[i].to_string(), Glyph::Other));
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Read one consonant cluster starting at `g[i]`: half forms, consonants
+/// and phalas that belong together. Returns the Unicode text and the index
+/// after the cluster (`i` itself when there is no cluster).
+fn read_cluster(g: &[(String, Glyph)], mut i: usize) -> (String, usize) {
+    let mut text = String::new();
+    // The previous glyph was a half form: a following consonant joins it
+    // with a hasanta.
+    let mut half = false;
+    // The previous glyph was the visible hasanta: the next consonant
+    // belongs to the cluster (kept apart by ZWNJ, as it was typed).
+    let mut linked = false;
+    while let Some((u, kind)) = g.get(i) {
+        match kind {
+            Glyph::Half | Glyph::Cons => {
+                if !text.is_empty() && !half && !linked {
+                    break;
+                }
+                if half {
+                    text.push(B_HASANTA);
+                }
+                text.push_str(u);
+                half = *kind == Glyph::Half;
+                linked = false;
+            }
+            Glyph::Phala => {
+                if linked {
+                    break;
+                }
+                text.push_str(u);
+                half = false;
+            }
+            Glyph::Hasanta if !text.is_empty() && !half && !linked => {
+                // `&` is the visible hasanta: ্ + ZWNJ in Unicode, so it never
+                // forms a conjunct with what follows.
+                text.push(B_HASANTA);
+                text.push(ZWNJ);
+                if matches!(g.get(i + 1), Some((_, Glyph::Cons | Glyph::Half))) {
+                    linked = true;
+                } else {
+                    i += 1;
+                    break;
+                }
+            }
+            _ => break,
+        }
+        i += 1;
+    }
+    if half {
+        // A half form with nothing to join: keep its hasanta.
+        text.push(B_HASANTA);
+    }
+    (text, i)
+}
+
+/// Convert Bijoy (ANSI, SutonnyMJ) text to Unicode Bangla.
+///
+/// Glyphs are read longest match first using the same tables as
+/// [`unicode_to_bijoy`], then put back in Unicode order: pre-base kars
+/// (ি ে ৈ) go after their consonant cluster, ে + া / ে + ৗ become ো / ৌ, and
+/// the reph glyph becomes র্ in front of its cluster. Characters that are
+/// not Bijoy glyphs (including Unicode Bangla) are kept as they are.
+pub fn bijoy_to_unicode(text: &str) -> String {
+    let g = bijoy_glyphs(text);
+    let mut out = String::with_capacity(text.len() * 3);
+    // Where the last cluster starts in `out`, while only kars followed it:
+    // a reph typed after a kar (`elv©`) still belongs to that cluster.
+    let mut last_cluster: Option<usize> = None;
+    let mut i = 0;
+    while i < g.len() {
+        let (u, kind) = &g[i];
+        match kind {
+            Glyph::PreKar => {
+                let (cluster, mut j) = read_cluster(&g, i + 1);
+                let start = out.len();
+                if !cluster.is_empty() && matches!(g.get(j), Some((_, Glyph::Reph))) {
+                    out.push(B_R);
+                    out.push(B_HASANTA);
+                    j += 1;
+                }
+                out.push_str(&cluster);
+                let next = g.get(j).filter(|(_, k)| *k == Glyph::Kar);
+                let kar = u.chars().next();
+                match (kar, next.map(|(n, _)| n.as_str())) {
+                    (Some(B_EKAR), Some("\u{9BE}")) => {
+                        out.push(B_OKAR);
+                        j += 1;
+                    }
+                    (Some(B_EKAR), Some("\u{9D7}")) => {
+                        out.push(B_OUKAR);
+                        j += 1;
+                    }
+                    _ => out.push_str(u),
+                }
+                last_cluster = (!cluster.is_empty()).then_some(start);
+                i = j;
+            }
+            Glyph::Half | Glyph::Cons | Glyph::Phala => {
+                let (cluster, mut j) = read_cluster(&g, i);
+                let start = out.len();
+                if matches!(g.get(j), Some((_, Glyph::Reph))) {
+                    out.push(B_R);
+                    out.push(B_HASANTA);
+                    j += 1;
+                }
+                out.push_str(&cluster);
+                last_cluster = Some(start);
+                i = j;
+            }
+            Glyph::Reph => {
+                // Reph after a kar: put it in front of that kar's cluster.
+                match last_cluster {
+                    Some(at) => out.insert_str(at, u),
+                    None => out.push_str(u),
+                }
+                last_cluster = None;
+                i += 1;
+            }
+            Glyph::Kar => {
+                out.push_str(u);
+                i += 1;
+            }
+            Glyph::Hasanta | Glyph::Other => {
+                out.push_str(u);
+                last_cluster = None;
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Does `text` look like Bangla typed in the Bijoy (ANSI) encoding rather
+/// than English? A guess for offering a conversion, not a certainty: text
+/// with any Unicode Bangla, very short text and text full of common English
+/// words are never Bijoy.
+pub fn looks_like_bijoy(text: &str) -> bool {
+    if text.chars().any(|c| ('\u{980}'..='\u{9FF}').contains(&c)) {
+        return false;
+    }
+    // Bijoy glyphs that are rare in English text (daggers, the reph ©,
+    // phalas and half forms). Not curly quotes, dashes or accented letters.
+    let strong = |c: char| {
+        matches!(
+            c,
+            '\u{2020}'
+                | '\u{2021}'
+                | '\u{2C6}'
+                | '\u{2030}'
+                | '\u{160}'
+                | '\u{2039}'
+                | '\u{152}'
+                | '\u{161}'
+                | '\u{203A}'
+                | '\u{153}'
+                | '\u{178}'
+                | '\u{192}'
+                | '\u{201E}'
+                | '\u{2DC}'
+                | '\u{A1}'..='\u{BF}'
+        )
+    };
+    // A consonant glyph before `v` (া) or after `w` (ি): the commonest
+    // shapes of Bijoy words. Letters that are vowels in English (a e i o)
+    // and n, d, l (common before v in English words) are left out.
+    let bijoy_consonant =
+        |c: char| c.is_ascii_uppercase() || "bcfghjkmpq`_".contains(c) || strong(c);
+    let chars: Vec<char> = text.chars().map(cp1252).collect();
+    let mut letters = 0usize;
+    let mut marks = 0usize;
+    for (i, &c) in chars.iter().enumerate() {
+        if !(c.is_ascii_alphabetic() || strong(c) || c == '`' || c == '_') {
+            continue;
+        }
+        letters += 1;
+        let prev = i.checked_sub(1).map(|p| chars[p]);
+        let next = chars.get(i + 1).copied();
+        let mark = strong(c)
+            || (c == 'v' && prev.is_some_and(bijoy_consonant))
+            || (c == 'w' && next.is_some_and(bijoy_consonant))
+            // `MvB`: capitals inside a word are rare in English.
+            || (c.is_ascii_uppercase() && prev.is_some_and(|p| p.is_ascii_lowercase()));
+        if mark {
+            marks += 1;
+        }
+    }
+    if letters < 4 {
+        return false;
+    }
+    const ENGLISH: [&str; 24] = [
+        "the", "and", "of", "to", "in", "is", "are", "was", "for", "on", "with", "that", "this",
+        "it", "you", "he", "she", "we", "they", "be", "have", "not", "from", "at",
+    ];
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let english = words
+        .iter()
+        .filter(|w| ENGLISH.contains(&w.as_str()))
+        .count();
+    if english * 6 >= words.len() && english > 0 {
+        return false;
+    }
+    marks * 100 >= letters * 15
+}
+
 #[cfg(test)]
 mod tests {
     use super::unicode_to_bijoy as b;
@@ -788,6 +1198,99 @@ mod tests {
         assert_eq!(b("ক্ন"), "K\u{E8}");
         // Explicit hasanta (hasanta + ZWNJ).
         assert_eq!(b("ক্\u{200C}"), "K&");
+    }
+
+    #[test]
+    fn bijoy_sentences() {
+        use super::bijoy_to_unicode as u;
+        assert_eq!(u("Avwg evsjvq Mvb MvB"), "আমি বাংলায় গান গাই");
+        assert_eq!(
+            u("Avgvi †mvbvi evsjv, Avwg †Zvgvq fv‡jvevwm|"),
+            "আমার সোনার বাংলা, আমি তোমায় ভালোবাসি।"
+        );
+        assert_eq!(u("MYcÖRvZš¿x evsjv‡`k miKvi"), "গণপ্রজাতন্ত্রী বাংলাদেশ সরকার");
+        assert_eq!(u("ÔAvcwb †Kgb Av‡Qb?Õ"), "‘আপনি কেমন আছেন?’");
+        assert_eq!(u("¯^vaxbZv w`em 26 gvP©"), "স্বাধীনতা দিবস ২৬ মার্চ");
+        // `ú` (্প) is not written by the converter above but common in
+        // SutonnyMJ documents.
+        assert_eq!(u("m¤úv`K"), "সম্পাদক");
+        // Text decoded as Latin-1 (C1 controls instead of † ‡ ...).
+        assert_eq!(u("\u{86}Kgb"), "কেমন");
+        // Unicode Bangla and characters that are no glyph stay.
+        assert_eq!(u("আমি 'Avwg'!"), "আমি 'আমি'!");
+    }
+
+    #[test]
+    fn bijoy_kars_move_back() {
+        use super::bijoy_to_unicode as u;
+        assert_eq!(u("wK"), "কি");
+        assert_eq!(u("‡K"), "কে");
+        assert_eq!(u("ˆK"), "কৈ");
+        // e-kar + aa-kar / length mark around the consonant.
+        assert_eq!(u("\u{2020}evb"), "বোন");
+        assert_eq!(u("\u{2020}K\u{160}kj"), "কৌশল");
+        // In front of the whole cluster.
+        assert_eq!(u("\u{2020}k\u{AA}wY"), "শ্রেণি");
+        assert_eq!(u("w\u{B5}qv"), "ক্রিয়া");
+        assert_eq!(u("Aw¯—Z¡"), "অস্তিত্ব");
+        // A kar with nothing to attach to is kept.
+        assert_eq!(u("w "), "ি ");
+    }
+
+    #[test]
+    fn bijoy_reph_and_hasanta() {
+        use super::bijoy_to_unicode as u;
+        assert_eq!(u("Kg\u{A9}"), "কর্ম");
+        assert_eq!(u("K‡g\u{A9}"), "কর্মে");
+        assert_eq!(u("c~e\u{A9}"), "পূর্ব");
+        assert_eq!(u("KvwZ\u{A9}K"), "কার্তিক");
+        // Reph typed after the kar instead of after the consonant.
+        assert_eq!(u("elv\u{A9}"), "বর্ষা");
+        // The visible hasanta.
+        assert_eq!(u("K&"), "ক্\u{200C}");
+        assert_eq!(u("Avj−vn&"), "আল্লাহ্\u{200C}");
+        // Ra + ya-phala (র‍্য) versus ra-phala + ya-phala (্র্য).
+        assert_eq!(u("i\u{A8}ve"), "র\u{200D}্যাব");
+        assert_eq!(u("`vwi`\u{AA}\u{A8}"), "দারিদ্র্য");
+        // FinalTouch spellings of হ্ণ and ক্ন.
+        assert_eq!(u("Acivn\u{153}"), "অপরাহ্ণ");
+        assert_eq!(u("K\u{E8}"), "ক্ন");
+    }
+
+    #[test]
+    fn bijoy_round_trip_dictionary() {
+        use super::bijoy_to_unicode as u;
+        // Every 40th word keeps debug test runs fast; the
+        // `bijoy_roundtrip` example checks all of them.
+        let words: Vec<&str> = include_str!("../data/dictionary.txt")
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('@') && !l.starts_with('#'))
+            .step_by(40)
+            .collect();
+        let same = words.iter().filter(|w| u(&b(w)) == **w).count();
+        assert!(
+            same * 1000 >= words.len() * 985,
+            "{same} of {} words survive the round trip",
+            words.len()
+        );
+    }
+
+    #[test]
+    fn detects_bijoy_text() {
+        use super::looks_like_bijoy as is_bijoy;
+        assert!(is_bijoy("Avwg evsjvq Mvb MvB"));
+        assert!(is_bijoy("Avgvi †mvbvi evsjv, Avwg †Zvgvq fv‡jvevwm|"));
+        assert!(is_bijoy("evsjv‡`k"));
+        assert!(is_bijoy("‡Kgb Av‡Qb?"));
+        assert!(!is_bijoy("The quick brown fox jumps over the lazy dog."));
+        assert!(!is_bijoy("I have a very vivid view of the village."));
+        assert!(!is_bijoy("Please solve the environment problem"));
+        assert!(!is_bijoy("Visual Studio Code"));
+        assert!(!is_bijoy("“Hello” – said the café owner…"));
+        assert!(!is_bijoy("আমি বাংলায় গান গাই"));
+        assert!(!is_bijoy("01712345678"));
+        assert!(!is_bijoy("ok"));
+        assert!(!is_bijoy(""));
     }
 
     #[test]
