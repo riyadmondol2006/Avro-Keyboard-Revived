@@ -3,7 +3,9 @@
 
 Usage: check-imports.py <llvm-readobj> <file.exe|file.dll>...
 A missing import makes Windows refuse to load the file at all, so this runs
-in CI on every Windows build.
+in CI on every Windows build. Delay-loaded imports are only looked up when
+first called, so only the ones known never to be called on Windows 7 are
+allowed.
 """
 import re
 import subprocess
@@ -33,27 +35,49 @@ BAD_FUNCTIONS = {
 }
 
 
+# Delay-loaded imports that are never called on Windows 7: the `windows`
+# crate's IMarshal support for weak references (our COM objects are not
+# agile, and nothing asks a weak reference for IMarshal).
+ALLOWED_DELAYED = {("combase.dll", "CoCreateFreeThreadedMarshaler")}
+
+
 def imports(readobj, path):
+    """Yield (dll, function, delayed) for every import of `path`."""
     out = subprocess.run([readobj, "--coff-imports", path], capture_output=True, text=True, check=True).stdout
+    stack = []
     dll = None
     for line in out.splitlines():
         line = line.strip()
-        if line.startswith("Name: "):
+        if line.endswith("{"):
+            stack.append(line[:-1].strip())
+            continue
+        if line == "}":
+            if stack:
+                stack.pop()
+            continue
+        if not stack:
+            continue
+        if line.startswith("Name: ") and len(stack) == 1:
             dll = line[6:]
         elif line.startswith("Symbol: ") and dll:
-            yield dll, line[8:].split(" (")[0]
+            yield dll, line[8:].split(" (")[0], stack[0] == "DelayImport"
 
 
 def main():
     readobj, files = sys.argv[1], sys.argv[2:]
     bad = []
     for f in files:
-        dlls = set()
-        for dll, func in imports(readobj, f):
-            dlls.add(dll.lower())
+        dlls, delayed = set(), set()
+        for dll, func, is_delayed in imports(readobj, f):
+            (delayed if is_delayed else dlls).add(dll.lower())
+            if is_delayed and (dll.lower(), func) in ALLOWED_DELAYED:
+                continue
             if BAD_DLL.match(dll) or func in BAD_FUNCTIONS:
-                bad.append(f"{f}: {dll}!{func}")
+                kind = " (delay-loaded)" if is_delayed else ""
+                bad.append(f"{f}: {dll}!{func}{kind}")
         print(f"{f}: imports {', '.join(sorted(dlls))}")
+        if delayed:
+            print(f"{f}: loads on first use {', '.join(sorted(delayed))}")
     if bad:
         print("\nNot available on Windows 7:\n  " + "\n  ".join(bad))
         sys.exit(1)

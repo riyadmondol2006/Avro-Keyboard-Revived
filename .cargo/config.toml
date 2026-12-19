@@ -10,8 +10,19 @@ rustflags = ["-C", "target-feature=+crt-static"]
 rustflags = ["-C", "target-feature=+crt-static"]
 
 # Windows 7+ builds (nightly + -Z build-std), used for the released installer.
+#
+# combase.dll does not exist on Windows 7. The `windows` crate always
+# references one function from it (CoCreateFreeThreadedMarshaler, used only
+# if a weak reference is asked for IMarshal, which never happens here), so
+# load that DLL on first use instead of at start-up.
 [target.x86_64-win7-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = [
+  "-C", "target-feature=+crt-static",
+  "-C", "link-arg=/DELAYLOAD:combase.dll", "-C", "link-arg=delayimp.lib",
+]
 
 [target.i686-win7-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = [
+  "-C", "target-feature=+crt-static",
+  "-C", "link-arg=/DELAYLOAD:combase.dll", "-C", "link-arg=delayimp.lib",
+]
