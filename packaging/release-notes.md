@@ -2,7 +2,7 @@
 
 | Your computer | Download this file | Then |
 |---|---|---|
-| **Windows 10 / 11** | `AvroKeyboardRevived-@VERSION@-windows-x64-setup.exe` | Double-click it and press **Next** until it finishes. |
+| **Windows 7, 8, 10, 11** (32-bit or 64-bit) | `AvroKeyboardRevived-@VERSION@-windows-setup.exe` | Double-click it and press **Next** until it finishes. |
 | **Mac** (Apple Silicon or Intel, macOS 11+) | `AvroKeyboardRevived-@VERSION@-macos-universal.dmg` | Open it, drag the app into **Applications**, then open the app once. |
 | **Ubuntu / Debian / Linux Mint** | `avro-keyboard-revived_@VERSION@-1_amd64.deb` | Double-click it to install (or `sudo apt install ./avro-keyboard-revived_@VERSION@-1_amd64.deb`). |
 | **Fedora / openSUSE** | `avro-keyboard-revived-@VERSION@-1.x86_64.rpm` | Double-click it to install (or `sudo dnf install ./avro-keyboard-revived-@VERSION@-1.x86_64.rpm`). |
@@ -11,7 +11,7 @@
 After installing, open **Avro Keyboard Revived** — a short welcome guide turns on Bangla typing and lets you practise.
 
 **Switching between Bangla and English**
-- Windows: press **Windows + Space** once to choose *Bangla*, then **F12** switches Bangla ↔ English.
+- Windows 8/10/11: press **Windows + Space** once to choose *Bangla*; on Windows 7 press the left **Alt + Shift**. Then **F12** switches Bangla ↔ English.
 - Mac: **Control + Space** or the 🌐 Globe key.
 - Linux (GNOME): **Super (Windows key) + Space**.
 

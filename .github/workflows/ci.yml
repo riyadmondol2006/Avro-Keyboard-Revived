@@ -52,27 +52,44 @@ jobs:
         run: tests/ibus/run.sh target/debug/ibus-engine-avro-revived
 
   windows-tsf:
-    name: Windows input method (end-to-end)
+    name: Windows input method (Windows 7 build, end-to-end)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-10
+          components: rust-src
       - uses: Swatinem/rust-cache@v2
-      - name: Build text service
-        run: cargo build --release -p avro-tsf --lib --example e2e_notepad
+      - name: Build text service and settings app for Windows 7+
+        shell: pwsh
+        run: |
+          cargo +nightly-2026-12-10 build --release -Z build-std --target x86_64-win7-windows-msvc -p avro-tsf --lib --example e2e_notepad
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +nightly-2026-12-10 build --release -Z build-std --target i686-win7-windows-msvc -p avro-tsf -p avro-app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +nightly-2026-12-10 build --release -Z build-std --target x86_64-win7-windows-msvc -p avro-app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check Windows 7 compatibility
+        shell: pwsh
+        run: |
+          $files = @(
+            "target\x86_64-win7-windows-msvc\release\avro_tsf.dll",
+            "target\x86_64-win7-windows-msvc\release\avro-keyboard-revived.exe",
+            "target\i686-win7-windows-msvc\release\avro_tsf.dll",
+            "target\i686-win7-windows-msvc\release\avro-keyboard-revived.exe")
+          python packaging\windows\check-imports.py "C:\Program Files\LLVM\bin\llvm-readobj.exe" $files
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Register
         shell: pwsh
         run: |
-          $dll = "$PWD\target\release\avro_tsf.dll"
-          $readobj = "C:\Program Files\LLVM\bin\llvm-readobj.exe"
-          if (Test-Path $readobj) { & $readobj --coff-imports $dll | Select-String "Name: .*\.dll" }
-          try { [System.Runtime.InteropServices.NativeLibrary]::Load($dll) | Out-Null; "LoadLibrary OK" } catch { "LoadLibrary failed: $($_.Exception.Message)" }
+          $dll = "$PWD\target\x86_64-win7-windows-msvc\release\avro_tsf.dll"
           $p = Start-Process regsvr32.exe -ArgumentList '/s', "`"$dll`"" -Wait -PassThru
           "regsvr32 exit code: $($p.ExitCode)"
           reg query "HKLM\SOFTWARE\Classes\CLSID\{68624540-4290-49B7-88B0-4053F4276758}\InprocServer32"
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
       - name: Type in Notepad
-        run: target\release\examples\e2e_notepad.exe
+        run: target\x86_64-win7-windows-msvc\release\examples\e2e_notepad.exe
       - name: Text service log
         if: always()
         shell: pwsh

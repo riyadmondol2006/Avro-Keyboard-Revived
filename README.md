@@ -22,7 +22,7 @@ way millions already do — with **Avro Phonetic** (`amar sonar bangla` →
 
 | Your computer | Download | Then |
 |---|---|---|
-| **Windows 10 / 11** | `…-windows-x64-setup.exe` | Double-click, press **Next** until it finishes. |
+| **Windows 7, 8, 10, 11** (32 & 64-bit) | `…-windows-setup.exe` | Double-click, press **Next** until it finishes. |
 | **Mac** (Apple Silicon & Intel, macOS 11+) | `…-macos-universal.dmg` | Drag the app to **Applications** and open it once. |
 | **Ubuntu / Debian / Mint** | `…_amd64.deb` | Double-click to install. |
 | **Fedora / openSUSE** | `…x86_64.rpm` | Double-click to install. |
@@ -34,7 +34,7 @@ Bangla typing and lets you practise.
 
 **Switch between Bangla and English**
 
-* **Windows:** press **Windows + Space** once to choose *Bangla*, then **F12** (or the অ/A button on the taskbar) switches Bangla ↔ English.
+* **Windows:** press **Windows + Space** (Windows 7: left **Alt + Shift**) once to choose *Bangla*, then **F12** (or the অ/A button on the taskbar) switches Bangla ↔ English.
 * **Mac:** **Control + Space** or the 🌐 Globe key.
 * **Linux (GNOME):** **Super + Space** (IBus).
 
@@ -47,7 +47,7 @@ OpenBangla / iAvro / ibus-avro reports):
 |---|---|
 | Garbled or out-of-order letters in Chrome, Edge, Facebook/Messenger; broken by "keyboard protection" in security software | On Windows it is a real **Text Services Framework input method**, not a keyboard hook. The word being typed is a proper composition; no fake Backspaces are ever sent. |
 | Word "Not Responding" when typing fast, Excel deleting text | Same fix: text is inserted by Windows' own input method framework. |
-| Windows only | **Windows, macOS (native InputMethodKit) and Linux (native IBus engine)** from one Rust code base. |
+| Windows only | **Windows 7–11 (32 & 64-bit), macOS (native InputMethodKit) and Linux (native IBus engine)** from one Rust code base. |
 | Mode switches per window, gets "stuck" in the wrong language | One Bangla/English mode shared by all apps, a big **বাংলা / English** sign when it changes, and an অ/A button on the taskbar. |
 | On Linux, the word vanishes when you click elsewhere; the space ends up before the word | Text is committed on focus loss, and the word and the space are committed together. |
 | Old, tiny, hard-to-read interface | Big, clear windows with a **Bangla interface by default**, adjustable text size, high-contrast mode, a welcome guide, a practice box and a printable cheat sheet. |

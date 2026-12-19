@@ -22,7 +22,7 @@ pub trait ButtonHost {
     fn open_settings(&self);
 }
 
-#[implement(ITfLangBarItemButton, ITfSource)]
+#[implement(ITfLangBarItemButton, ITfSource, Agile = false)]
 pub struct LangBarButton {
     host: *const dyn ButtonHost,
     sink: RefCell<Option<ITfLangBarItemSink>>,

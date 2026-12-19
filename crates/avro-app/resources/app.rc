@@ -1,0 +1,28 @@
+1 24 "app.manifest"
+100 ICON "../../../assets/logo/avro-keyboard-revived.ico"
+
+1 VERSIONINFO
+FILEVERSION     @V1@,@V2@,@V3@,0
+PRODUCTVERSION  @V1@,@V2@,@V3@,0
+FILEOS          0x40004
+FILETYPE        0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Avro Keyboard Revived"
+      VALUE "FileDescription", "Avro Keyboard Revived"
+      VALUE "FileVersion", "@VERSION@"
+      VALUE "InternalName", "AvroKeyboardRevived"
+      VALUE "LegalCopyright", "Mozilla Public License 2.0"
+      VALUE "OriginalFilename", "AvroKeyboardRevived.exe"
+      VALUE "ProductName", "Avro Keyboard Revived"
+      VALUE "ProductVersion", "@VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

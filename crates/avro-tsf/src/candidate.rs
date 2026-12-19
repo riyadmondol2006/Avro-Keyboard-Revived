@@ -6,11 +6,11 @@
 //! service.
 
 use std::cell::RefCell;
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::PCWSTR;
 
@@ -152,13 +152,60 @@ fn create_popup(class: PCWSTR) -> Option<HWND> {
     }
 }
 
-fn dpi(hwnd: HWND) -> i32 {
-    let d = unsafe { GetDpiForWindow(hwnd) } as i32;
-    if d > 0 { d } else { 96 }
+type GetDpiForWindowFn = unsafe extern "system" fn(HWND) -> u32;
+
+/// `GetDpiForWindow` exists only on Windows 10 (1607+): look it up at run
+/// time so the DLL still loads on Windows 7 and 8.
+fn get_dpi_for_window() -> Option<GetDpiForWindowFn> {
+    static F: OnceLock<Option<GetDpiForWindowFn>> = OnceLock::new();
+    *F.get_or_init(|| unsafe {
+        let user32 = GetModuleHandleW(windows_core::w!("user32.dll")).ok()?;
+        let f = GetProcAddress(user32, windows_core::s!("GetDpiForWindow"))?;
+        Some(std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            GetDpiForWindowFn,
+        >(f))
+    })
 }
 
-fn make_font(points: f32, dpi: i32, face: &str, bold: bool) -> HFONT {
-    let height = -((points * dpi as f32 / 72.0).round() as i32);
+fn dpi(hwnd: HWND) -> i32 {
+    if let Some(f) = get_dpi_for_window() {
+        let d = unsafe { f(hwnd) } as i32;
+        if d > 0 {
+            return d;
+        }
+    }
+    unsafe {
+        let hdc = GetDC(Some(hwnd));
+        let d = GetDeviceCaps(Some(hdc), LOGPIXELSY);
+        ReleaseDC(Some(hwnd), hdc);
+        if d > 0 { d } else { 96 }
+    }
+}
+
+/// Font for Bangla text: "Nirmala UI" (Windows 8+), else "Vrinda"
+/// (Windows 7).
+fn bangla_face() -> &'static str {
+    static FACE: OnceLock<&'static str> = OnceLock::new();
+    FACE.get_or_init(|| unsafe {
+        let font = create_font(-16, "Nirmala UI", false);
+        let hdc = GetDC(None);
+        let old = SelectObject(hdc, font.into());
+        let mut buf = [0u16; 64];
+        GetTextFaceW(hdc, Some(&mut buf));
+        SelectObject(hdc, old);
+        ReleaseDC(None, hdc);
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let actual = String::from_utf16_lossy(&buf[..len]);
+        if actual.eq_ignore_ascii_case("Nirmala UI") {
+            "Nirmala UI"
+        } else {
+            "Vrinda"
+        }
+    })
+}
+
+fn create_font(height: i32, face: &str, bold: bool) -> HFONT {
     let face = wide_z(face);
     unsafe {
         CreateFontW(
@@ -182,6 +229,28 @@ fn make_font(points: f32, dpi: i32, face: &str, bold: bool) -> HFONT {
             PCWSTR(face.as_ptr()),
         )
     }
+}
+
+thread_local! {
+    /// Fonts are created once per size and reused (they are never freed:
+    /// only a handful of sizes are ever used).
+    static FONTS: RefCell<std::collections::HashMap<(i32, bool, bool), HFONT>> = RefCell::new(Default::default());
+}
+
+/// A cached font. `bangla` selects the Bangla face, otherwise Segoe UI.
+fn make_font(points: f32, dpi: i32, bangla: bool, bold: bool) -> HFONT {
+    let height = -((points * dpi as f32 / 72.0).round() as i32);
+    FONTS.with(|f| {
+        *f.borrow_mut()
+            .entry((height, bangla, bold))
+            .or_insert_with(|| {
+                create_font(
+                    height,
+                    if bangla { bangla_face() } else { "Segoe UI" },
+                    bold,
+                )
+            })
+    })
 }
 
 fn text_size(hdc: HDC, font: HFONT, text: &str) -> (i32, i32) {
@@ -316,8 +385,8 @@ impl CandidateWindow {
         let pad = (10.0 * scale) as i32;
         let (w, h, rows_top, row_h) = unsafe {
             let hdc = GetDC(Some(hwnd));
-            let font = make_font(style.points, dpi, "Nirmala UI", false);
-            let small = make_font((style.points * 0.7).max(11.0), dpi, "Segoe UI", false);
+            let font = make_font(style.points, dpi, true, false);
+            let small = make_font((style.points * 0.7).max(11.0), dpi, false, false);
             let mut max_w = (180.0 * scale) as i32;
             let mut row_h = 0;
             for it in items {
@@ -336,8 +405,6 @@ impl CandidateWindow {
             let (hw, hh) = text_size(hdc, small, hint);
             max_w = max_w.max(hw);
             let h = top + row_h * items.len() as i32 + hh + pad;
-            let _ = DeleteObject(font.into());
-            let _ = DeleteObject(small.into());
             ReleaseDC(Some(hwnd), hdc);
             (max_w + 2 * pad + (24.0 * scale) as i32, h, top, row_h)
         };
@@ -452,9 +519,9 @@ fn paint_candidates(hwnd: HWND) {
                 bottom: rc.bottom - bw,
             };
             fill(mem, &inner, pal.bg);
-            let font = make_font(st.style.points, dpi, "Nirmala UI", false);
-            let bold = make_font(st.style.points, dpi, "Nirmala UI", true);
-            let small = make_font((st.style.points * 0.7).max(11.0), dpi, "Segoe UI", false);
+            let font = make_font(st.style.points, dpi, true, false);
+            let bold = make_font(st.style.points, dpi, true, true);
+            let small = make_font((st.style.points * 0.7).max(11.0), dpi, false, false);
             if st.style.show_typed_letters && !st.roman.is_empty() {
                 let r = RECT {
                     left: pad,
@@ -513,9 +580,6 @@ fn paint_candidates(hwnd: HWND) {
                 &hr,
                 DT_LEFT,
             );
-            let _ = DeleteObject(font.into());
-            let _ = DeleteObject(bold.into());
-            let _ = DeleteObject(small.into());
         });
         let _ = BitBlt(hdc, 0, 0, rc.right, rc.bottom, Some(mem), 0, 0, SRCCOPY);
         SelectObject(mem, old_bmp);
@@ -549,9 +613,8 @@ impl Banner {
         let scale = dpi as f32 / 96.0;
         let (w, h) = unsafe {
             let hdc = GetDC(Some(hwnd));
-            let font = make_font(28.0, dpi, "Nirmala UI", true);
+            let font = make_font(28.0, dpi, true, true);
             let (tw, th) = text_size(hdc, font, text);
-            let _ = DeleteObject(font.into());
             ReleaseDC(Some(hwnd), hdc);
             (tw + (48.0 * scale) as i32, th + (28.0 * scale) as i32)
         };
@@ -606,9 +669,8 @@ unsafe extern "system" fn banner_proc(
                 let (text, hc) = BANNER_TEXT.with(|b| b.borrow().clone());
                 let pal = palette(hc);
                 fill(hdc, &rc, pal.sel_bg);
-                let font = make_font(28.0, dpi(hwnd), "Nirmala UI", true);
+                let font = make_font(28.0, dpi(hwnd), true, true);
                 draw_text(hdc, font, pal.sel_text, &text, &rc, DT_CENTER);
-                let _ = DeleteObject(font.into());
                 let _ = EndPaint(hwnd, &ps);
                 LRESULT(0)
             }

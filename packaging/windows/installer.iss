@@ -2,7 +2,9 @@
 ;
 ; Build (from the repository root, after building the binaries):
 ;   iscc /DVersion=1.0.0 /DDist=dist\windows packaging\windows\installer.iss
-; Expects in {Dist}: AvroKeyboardRevived.exe, avro_tsf_x64.dll, avro_tsf_x86.dll
+; Expects in {Dist}: AvroKeyboardRevived.exe (64-bit), AvroKeyboardRevived-x86.exe,
+; avro_tsf_x64.dll and avro_tsf_x86.dll, all built for Windows 7 and later.
+; One installer for 32-bit and 64-bit Windows 7, 8, 10 and 11.
 ;
 ; The input method DLLs are installed into a per-version folder
 ; (tsf\<version>\) so an update never has to overwrite a DLL that running
@@ -34,16 +36,16 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 PrivilegesRequired=admin
-ArchitecturesAllowed=x64compatible
+ArchitecturesAllowed=x86compatible x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0
+MinVersion=6.1sp1
 WizardStyle=modern
 WizardSizePercent=120
 SetupIconFile=..\..\assets\logo\avro-keyboard-revived.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
 OutputDir=..\..\dist
-OutputBaseFilename=AvroKeyboardRevived-{#Version}-windows-x64-setup
+OutputBaseFilename=AvroKeyboardRevived-{#Version}-windows-setup
 Compression=lzma2/max
 SolidCompression=yes
 CloseApplications=yes
@@ -57,11 +59,12 @@ VersionInfoDescription={#AppName} Setup
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
-WelcomeLabel2=This will install [name/ver] - easy Bangla typing for Windows.%n%nAfter installation, press Windows + Space to choose Bangla, and F12 to switch between Bangla and English.
+WelcomeLabel2=This will install [name/ver] - easy Bangla typing for Windows 7, 8, 10 and 11.%n%nAfter installation, choose Bangla (Windows + Space, or left Alt + Shift on Windows 7), then press F12 to switch between Bangla and English.
 
 [Files]
-Source: "{#Dist}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Dist}\avro_tsf_x64.dll"; DestDir: "{app}\tsf\{#Version}"; Flags: ignoreversion
+Source: "{#Dist}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion; Check: Is64BitInstallMode
+Source: "{#Dist}\AvroKeyboardRevived-x86.exe"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion; Check: not Is64BitInstallMode
+Source: "{#Dist}\avro_tsf_x64.dll"; DestDir: "{app}\tsf\{#Version}"; Flags: ignoreversion; Check: Is64BitInstallMode
 Source: "{#Dist}\avro_tsf_x86.dll"; DestDir: "{app}\tsf\{#Version}"; Flags: ignoreversion
 Source: "..\..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion isreadme
@@ -79,8 +82,9 @@ Name: "desktopicon"; Description: "Create a desktop shortcut for the settings"; 
 
 [Run]
 ; Register the input method for 64-bit and 32-bit programs.
-Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\tsf\{#Version}\avro_tsf_x64.dll"""; Flags: runhidden waituntilterminated; StatusMsg: "Registering the Bangla keyboard..."
-Filename: "{syswow64}\regsvr32.exe"; Parameters: "/s ""{app}\tsf\{#Version}\avro_tsf_x86.dll"""; Flags: runhidden waituntilterminated 32bit
+; ({syswow64} is the normal system folder on 32-bit Windows.)
+Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\tsf\{#Version}\avro_tsf_x64.dll"""; Flags: runhidden waituntilterminated; StatusMsg: "Registering the Bangla keyboard..."; Check: Is64BitInstallMode
+Filename: "{syswow64}\regsvr32.exe"; Parameters: "/s ""{app}\tsf\{#Version}\avro_tsf_x86.dll"""; Flags: runhidden waituntilterminated 32bit; StatusMsg: "Registering the Bangla keyboard..."
 ; Add "Bangla - Avro Keyboard Revived" to the user's input methods.
 Filename: "{app}\{#AppExe}"; Parameters: "--enable-ime"; Flags: runhidden waituntilterminated runasoriginaluser; Check: not IsUpdate
 ; Open the welcome guide.
@@ -89,7 +93,7 @@ Filename: "{app}\{#AppExe}"; Description: "Open the welcome guide"; Flags: posti
 [UninstallRun]
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN ""{#TaskName}"""; Flags: runhidden; RunOnceId: "DeleteTask"
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN ""{#TaskName} at startup"""; Flags: runhidden; RunOnceId: "DeleteTask2"
-Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\tsf\{#Version}\avro_tsf_x64.dll"""; Flags: runhidden; RunOnceId: "UnregX64"
+Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\tsf\{#Version}\avro_tsf_x64.dll"""; Flags: runhidden; RunOnceId: "UnregX64"; Check: Is64BitInstallMode
 Filename: "{syswow64}\regsvr32.exe"; Parameters: "/u /s ""{app}\tsf\{#Version}\avro_tsf_x86.dll"""; Flags: runhidden 32bit; RunOnceId: "UnregX86"
 
 [InstallDelete]

@@ -114,9 +114,10 @@ pub fn search(english: &str, pattern: &str) -> Vec<String> {
     if names.is_empty() {
         return Vec::new();
     }
+    // Small regex cache limits keep the memory used per key press low.
     let Ok(re) = RegexBuilder::new(&format!("^(?:{pattern})$"))
-        .size_limit(256 << 20)
-        .dfa_size_limit(64 << 20)
+        .size_limit(32 << 20)
+        .dfa_size_limit(4 << 20)
         .build()
     else {
         return Vec::new();
@@ -142,7 +143,6 @@ pub fn contains(word: &str) -> bool {
         .values()
         .any(|t| t.words.lines().any(|w| w == word))
 }
-
 /// Total number of words in the built-in dictionary.
 pub fn word_count() -> usize {
     tables().values().map(|t| t.words.lines().count()).sum()

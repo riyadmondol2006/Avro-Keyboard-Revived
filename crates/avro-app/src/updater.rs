@@ -193,7 +193,12 @@ pub fn check() -> Result<Check, String> {
 fn wanted_asset(release: &Release) -> Result<&Asset, String> {
     let v = &release.version;
     let names: Vec<String> = if cfg!(target_os = "windows") {
-        vec![format!("AvroKeyboardRevived-{v}-windows-x64-setup.exe")]
+        // One installer for 32- and 64-bit Windows 7-11 (older releases
+        // only had the "-x64-setup" name).
+        vec![
+            format!("AvroKeyboardRevived-{v}-windows-setup.exe"),
+            format!("AvroKeyboardRevived-{v}-windows-x64-setup.exe"),
+        ]
     } else if cfg!(target_os = "macos") {
         vec![format!(
             "AvroKeyboardRevived-{v}-macos-universal.app.tar.gz"

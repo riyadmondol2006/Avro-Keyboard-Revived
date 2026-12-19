@@ -77,13 +77,16 @@ fn replay_key(wparam: WPARAM, lparam: LPARAM) {
     }
 }
 
+// `Agile = false`: these objects live on one UI thread, and the
+// free-threaded marshaler would need combase.dll, which Windows 7 lacks.
 #[implement(
     ITfTextInputProcessorEx,
     ITfThreadMgrEventSink,
     ITfKeyEventSink,
     ITfCompositionSink,
     ITfCompartmentEventSink,
-    ITfThreadFocusSink
+    ITfThreadFocusSink,
+    Agile = false
 )]
 pub struct TextService {
     thread_mgr: RefCell<Option<ITfThreadMgr>>,
@@ -104,6 +107,9 @@ pub struct TextService {
     preserved: Cell<Option<(u32, u32)>>,
     eaten: RefCell<HashSet<usize>>,
     text_rect: Cell<Option<RECT>>,
+    /// Remembered choices are read on the first key press, not when the
+    /// text service is loaded into a program.
+    choices_loaded: Cell<bool>,
 }
 
 impl TextService {
@@ -127,6 +133,7 @@ impl TextService {
             preserved: Cell::new(None),
             eaten: RefCell::new(HashSet::new()),
             text_rect: Cell::new(None),
+            choices_loaded: Cell::new(false),
         }
     }
 
@@ -356,6 +363,12 @@ impl TextService_Impl {
         };
         let style = self.style();
         let anchor = self.anchor();
+        if show && self.candidates.borrow().is_none() {
+            // Created on first use: most programs never need it.
+            let me = self.obj();
+            *self.candidates.borrow_mut() =
+                CandidateWindow::new(Box::new(move |i| me.on_candidate_clicked(i)));
+        }
         if let Some(w) = self.candidates.borrow().as_ref() {
             if show {
                 w.show(&roman, &items, sel, anchor, &style);
@@ -438,6 +451,9 @@ impl TextService_Impl {
         let bangla = self.engine.borrow().mode() == InputMode::Bangla;
         let text = if bangla { "বাংলা" } else { "English" };
         let anchor = self.anchor();
+        if self.banner.borrow().is_none() {
+            *self.banner.borrow_mut() = Banner::new();
+        }
         if let Some(b) = self.banner.borrow().as_ref() {
             b.show(text, anchor, cfg.ui.high_contrast);
         }
@@ -701,10 +717,6 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             self.client_id.set(tid);
 
             self.poll_config(true);
-            {
-                let mut e = self.engine.borrow_mut();
-                e.set_memory(userdata::load_choices());
-            }
 
             unsafe {
                 let src: ITfSource = tm.cast()?;
@@ -763,12 +775,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 }
             }
 
-            // Windows owned by this thread.
-            let me = self.obj();
-            *self.candidates.borrow_mut() =
-                CandidateWindow::new(Box::new(move |i| me.on_candidate_clicked(i)));
-            *self.banner.borrow_mut() = Banner::new();
-            log::info!("activated (tid {tid})");
+            log::debug!("activated (tid {tid})");
             Ok(())
         })
     }
@@ -830,6 +837,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             let Some(ctx) = pic.as_ref().cloned() else {
                 return Ok(BOOL(0));
             };
+            if !self.choices_loaded.replace(true) {
+                self.engine
+                    .borrow_mut()
+                    .set_memory(userdata::load_choices());
+            }
             let result = self.engine.borrow_mut().process_key(&key);
             self.apply(&ctx, result.commit, true);
             self.save_choices(false);

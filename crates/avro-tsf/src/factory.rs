@@ -9,7 +9,7 @@ use windows_core::{BOOL, GUID, IUnknown, Interface, Ref, implement};
 use crate::service::TextService;
 use crate::util::guard;
 
-#[implement(IClassFactory)]
+#[implement(IClassFactory, Agile = false)]
 pub struct ClassFactory;
 
 impl IClassFactory_Impl for ClassFactory_Impl {

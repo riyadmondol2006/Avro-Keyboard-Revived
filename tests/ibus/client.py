@@ -3,6 +3,7 @@
 Run through tests/ibus/run.sh, which starts a private ibus-daemon on an
 isolated D-Bus session (it never touches the desktop's real IBus).
 """
+import os
 import sys
 import time
 
@@ -85,6 +86,16 @@ check('ctrl+c commits first and passes through',
 typ('ami.')
 key(IBus.KEY_space)
 check('dari', commits(), ['আমি। '])
+
+if os.environ.get('AVRO_MEASURE'):
+    for pid in os.listdir('/proc'):
+        try:
+            cmd = open(f'/proc/{pid}/cmdline', 'rb').read().replace(b'\0', b' ').decode()
+        except OSError:
+            continue
+        if 'ibus-engine-avro-revived' in cmd and '--ibus' in cmd:
+            st = {l.split(':')[0]: l.split(':')[1].strip() for l in open(f'/proc/{pid}/status') if ':' in l}
+            print(f"engine memory: now {st.get('VmRSS')}, peak {st.get('VmHWM')}")
 
 if failures:
     print('FAILED:', ', '.join(failures))

@@ -280,3 +280,50 @@ pub fn launch_settings_app() {
     }
     let _: *const c_void = std::ptr::null();
 }
+
+type RtlGetVersionFn = unsafe extern "system" fn(*mut OsVersionInfo) -> i32;
+
+#[repr(C)]
+struct OsVersionInfo {
+    size: u32,
+    major: u32,
+    minor: u32,
+    build: u32,
+    platform: u32,
+    csd: [u16; 128],
+}
+
+/// The real Windows version as (major, minor, build), e.g. (6, 1, 7601) for
+/// Windows 7 SP1 and (10, 0, 22631) for Windows 11.
+pub fn windows_version() -> (u32, u32, u32) {
+    unsafe {
+        let Ok(ntdll) = windows::Win32::System::LibraryLoader::GetModuleHandleW(w!("ntdll.dll"))
+        else {
+            return (10, 0, 0);
+        };
+        let Some(f) = GetProcAddress(ntdll, s!("RtlGetVersion")) else {
+            return (10, 0, 0);
+        };
+        let f: RtlGetVersionFn =
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, RtlGetVersionFn>(f);
+        let mut v = OsVersionInfo {
+            size: std::mem::size_of::<OsVersionInfo>() as u32,
+            major: 0,
+            minor: 0,
+            build: 0,
+            platform: 0,
+            csd: [0; 128],
+        };
+        if f(&mut v) == 0 {
+            (v.major, v.minor, v.build)
+        } else {
+            (10, 0, 0)
+        }
+    }
+}
+
+/// Windows 7 (or Vista): no Windows+Space switching, no Settings app.
+pub fn is_windows7_or_older() -> bool {
+    let (major, minor, _) = windows_version();
+    major < 6 || (major == 6 && minor <= 1)
+}

@@ -11,7 +11,7 @@ use crate::util::guard;
 
 type Job = Box<dyn FnOnce(u32) -> windows_core::Result<()>>;
 
-#[implement(ITfEditSession)]
+#[implement(ITfEditSession, Agile = false)]
 struct EditSession {
     job: RefCell<Option<Job>>,
 }
