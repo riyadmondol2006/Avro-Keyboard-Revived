@@ -1,5 +1,1161 @@
-//! The settings window. STUB — to be implemented.
+//! The settings window: a welcome guide on first run, then six big pages
+//! (practice, typing style, my words, look, updates, help).
+//!
+//! Every change is saved immediately (the input methods watch the config
+//! file). Anything slow (file writes, network, system commands) runs off
+//! the UI thread and reports back with a [`Message`].
 
+mod cheatsheet;
+mod help;
+mod look;
+mod practice;
+mod strings;
+mod style;
+mod system;
+mod typing;
+mod updates;
+mod welcome;
+mod widgets;
+mod words;
+
+#[cfg(test)]
+mod snapshots;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use avro_core::autocorrect::AutoCorrect;
+use avro_core::fixed::{self, FixedLayout};
+use avro_core::keys::{KeyInput, Modifiers, key_for_us_char};
+use avro_core::phonetic::{self, ParserOptions};
+use avro_core::suggest::ChoiceMemory;
+use avro_core::{Engine, EngineSettings};
+use avro_shared::{Config, TextSize, UiLanguage, paths, userdata};
+use iced::widget::{button, column, container, image, row, space};
+use iced::{Alignment, Element, Length, Padding, Size, Task, window};
+
+use crate::platform::{self, ImStatus};
+use crate::updater::{self, Check, Installed, Release};
+
+use strings::{self as s, T};
+use style::{Colors, NoticeKind};
+use widgets::Ui;
+
+const ICON_PNG: &[u8] = include_bytes!("../../assets/icon-256.png");
+
+/// Sentence suggested in the welcome guide's practice step.
+const WELCOME_SENTENCE: &str = "ami banglay likhte pari";
+
+/// Open the settings window (blocks until it is closed).
 pub fn run() {
-    println!("{} {}", avro_shared::APP_NAME, avro_shared::VERSION);
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut settings = window::Settings {
+        size: Size::new(1100.0, 780.0),
+        min_size: Some(Size::new(640.0, 480.0)),
+        // The icon is set once the window is open (see `Message::WindowOpened`):
+        // iced logs the initial window attributes, and an icon there would
+        // write its 256 KB of pixels into the log file on every start.
+        ..Default::default()
+    };
+    #[cfg(target_os = "linux")]
+    {
+        settings.platform_specific.application_id = avro_shared::APP_ID.to_string();
+    }
+    let mut app = iced::application(App::boot, App::update, App::view)
+        .title(avro_shared::APP_NAME)
+        .subscription(|_: &App| window::open_events().map(Message::WindowOpened))
+        .theme(|app: &App| app.colors().theme())
+        .window(settings)
+        .default_font(widgets::LATIN)
+        .antialiasing(true);
+    for font in widgets::FONT_FILES {
+        app = app.font(font);
+    }
+    if let Err(e) = app.run() {
+        log::error!("the settings window failed: {e}");
+        eprintln!("{}: could not open the settings window: {e}", avro_shared::APP_NAME);
+    }
+}
+
+/// Decode the bundled PNG logo into RGBA pixels.
+fn logo_rgba() -> Option<(u32, u32, Vec<u8>)> {
+    match ::image::load_from_memory_with_format(ICON_PNG, ::image::ImageFormat::Png) {
+        Ok(img) => {
+            let img = img.to_rgba8();
+            Some((img.width(), img.height(), img.into_raw()))
+        }
+        Err(e) => {
+            log::warn!("could not decode the logo: {e}");
+            None
+        }
+    }
+}
+
+fn window_icon() -> Option<window::Icon> {
+    let (w, h, rgba) = logo_rgba()?;
+    window::icon::from_rgba(rgba, w, h).map_err(|e| log::warn!("invalid window icon: {e}")).ok()
+}
+
+// ---------------------------------------------------------------- pages and settings
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Practice,
+    Typing,
+    Words,
+    Look,
+    Updates,
+    Help,
+}
+
+impl Page {
+    /// Always the same order, Help last.
+    pub const ALL: [Page; 6] = [Page::Practice, Page::Typing, Page::Words, Page::Look, Page::Updates, Page::Help];
+
+    pub fn title(self) -> T {
+        match self {
+            Page::Practice => s::NAV_PRACTICE,
+            Page::Typing => s::NAV_TYPING,
+            Page::Words => s::NAV_WORDS,
+            Page::Look => s::NAV_LOOK,
+            Page::Updates => s::NAV_UPDATES,
+            Page::Help => s::NAV_HELP,
+        }
+    }
+}
+
+/// Every on/off setting the window can change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flag {
+    Suggestions,
+    Autocorrect,
+    RememberChoices,
+    DictionaryFirst,
+    TabNext,
+    PipeDot,
+    JoNukta,
+    ColonBisarga,
+    EnglishWord,
+    Bijoy,
+    VowelForming,
+    OldReph,
+    ChandraFix,
+    OldStyleTyping,
+    HighContrast,
+    ModeBanner,
+    TypedLetters,
+    AutoUpdate,
+}
+
+/// The config field behind a flag; `$($r)+` is `&c` or `&mut c`.
+macro_rules! flag_field {
+    ($flag:expr, $($r:tt)+) => {
+        match $flag {
+            Flag::Suggestions => $($r)+.typing.suggestions,
+            Flag::Autocorrect => $($r)+.typing.autocorrect,
+            Flag::RememberChoices => $($r)+.typing.remember_choices,
+            Flag::DictionaryFirst => $($r)+.typing.prefer_dictionary_word,
+            Flag::TabNext => $($r)+.typing.tab_selects_next,
+            Flag::PipeDot => $($r)+.typing.pipe_types_dot,
+            Flag::JoNukta => $($r)+.typing.jo_nukta,
+            Flag::ColonBisarga => $($r)+.typing.colon_is_bisharga,
+            Flag::EnglishWord => $($r)+.typing.offer_english_word,
+            Flag::Bijoy => $($r)+.typing.output_bijoy,
+            Flag::VowelForming => $($r)+.typing.fixed.automatic_vowel_forming,
+            Flag::OldReph => $($r)+.typing.fixed.old_style_reph,
+            Flag::ChandraFix => $($r)+.typing.fixed.fix_chandra_position,
+            Flag::OldStyleTyping => $($r)+.typing.fixed.full_old_style_typing,
+            Flag::HighContrast => $($r)+.ui.high_contrast,
+            Flag::ModeBanner => $($r)+.ui.show_mode_banner,
+            Flag::TypedLetters => $($r)+.ui.show_typed_letters,
+            Flag::AutoUpdate => $($r)+.updates.automatic,
+        }
+    };
+}
+
+impl Flag {
+    pub fn get(self, c: &Config) -> bool {
+        *flag_field!(self, &c)
+    }
+
+    pub fn set(self, c: &mut Config, on: bool) {
+        *flag_field!(self, &mut c) = on;
+    }
+
+    /// Does this flag change how text is typed?
+    fn affects_typing(self) -> bool {
+        !matches!(self, Flag::HighContrast | Flag::ModeBanner | Flag::TypedLetters | Flag::AutoUpdate)
+    }
+
+    pub fn texts(self) -> (T, T) {
+        match self {
+            Flag::Suggestions => (s::OPT_SUGGESTIONS, s::OPT_SUGGESTIONS_DESC),
+            Flag::Autocorrect => (s::OPT_AUTOCORRECT, s::OPT_AUTOCORRECT_DESC),
+            Flag::RememberChoices => (s::OPT_REMEMBER, s::OPT_REMEMBER_DESC),
+            Flag::DictionaryFirst => (s::OPT_DICTIONARY_FIRST, s::OPT_DICTIONARY_FIRST_DESC),
+            Flag::TabNext => (s::OPT_TAB_NEXT, s::OPT_TAB_NEXT_DESC),
+            Flag::PipeDot => (s::OPT_PIPE_DOT, s::OPT_PIPE_DOT_DESC),
+            Flag::JoNukta => (s::OPT_JO_NUKTA, s::OPT_JO_NUKTA_DESC),
+            Flag::ColonBisarga => (s::OPT_COLON, s::OPT_COLON_DESC),
+            Flag::EnglishWord => (s::OPT_ENGLISH_WORD, s::OPT_ENGLISH_WORD_DESC),
+            Flag::Bijoy => (s::OPT_BIJOY, s::OPT_BIJOY_DESC),
+            Flag::VowelForming => (s::OPT_VOWEL_FORMING, s::OPT_VOWEL_FORMING_DESC),
+            Flag::OldReph => (s::OPT_OLD_REPH, s::OPT_OLD_REPH_DESC),
+            Flag::ChandraFix => (s::OPT_CHANDRA, s::OPT_CHANDRA_DESC),
+            Flag::OldStyleTyping => (s::OPT_OLD_STYLE, s::OPT_OLD_STYLE_DESC),
+            Flag::HighContrast => (s::OPT_HIGH_CONTRAST, s::OPT_HIGH_CONTRAST_DESC),
+            Flag::ModeBanner => (s::OPT_BANNER, s::OPT_BANNER_DESC),
+            Flag::TypedLetters => (s::OPT_TYPED_LETTERS, s::OPT_TYPED_LETTERS_DESC),
+            Flag::AutoUpdate => (s::OPT_AUTO_UPDATE, s::OPT_AUTO_UPDATE_DESC),
+        }
+    }
+}
+
+pub fn text_size_name(size: TextSize) -> T {
+    match size {
+        TextSize::Normal => s::SIZE_NORMAL,
+        TextSize::Large => s::SIZE_LARGE,
+        TextSize::ExtraLarge => s::SIZE_EXTRA_LARGE,
+        TextSize::Huge => s::SIZE_HUGE,
+    }
+}
+
+pub fn parser_options(t: &EngineSettings) -> ParserOptions {
+    ParserOptions { jo_nukta: t.jo_nukta, colon_is_bisharga: t.colon_is_bisharga }
+}
+
+// ---------------------------------------------------------------- notices
+
+/// A message shown to the user, kept language-neutral so it follows a
+/// language switch.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Text {
+    T(T, Vec<String>),
+    Pair(String, String),
+}
+
+impl Text {
+    pub fn of(t: T) -> Self {
+        Text::T(t, Vec::new())
+    }
+
+    pub fn with(t: T, arg: impl Into<String>) -> Self {
+        Text::T(t, vec![arg.into()])
+    }
+
+    pub fn get(&self, lang: UiLanguage) -> String {
+        match self {
+            Text::T(t, args) => {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                t.fill(lang, &args)
+            }
+            Text::Pair(bn, en) => match lang {
+                UiLanguage::Bangla => bn.clone(),
+                UiLanguage::English => en.clone(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notice {
+    pub kind: NoticeKind,
+    pub text: Text,
+    pub details: Option<String>,
+}
+
+impl Notice {
+    pub fn new(kind: NoticeKind, text: Text) -> Self {
+        Self { kind, text, details: None }
+    }
+
+    pub fn error(t: T, details: impl Into<String>) -> Self {
+        Self { kind: NoticeKind::Error, text: Text::of(t), details: Some(details.into()) }
+    }
+
+    pub fn view<'a>(&self, ui: Ui) -> Element<'a, Message> {
+        widgets::notice(ui, self.kind, self.text.get(ui.lang), self.details.clone())
+    }
+}
+
+// ---------------------------------------------------------------- state
+
+/// Practice box: English letters in, Bangla out.
+struct Practice {
+    input: String,
+    output: String,
+    copied: bool,
+    engine: Engine,
+    /// Converted words. Words are independent (Space finishes a word), so
+    /// only the word being typed has to be converted on each key press.
+    cache: HashMap<String, String>,
+}
+
+impl Practice {
+    fn new() -> Self {
+        Self { input: String::new(), output: String::new(), copied: false, engine: Engine::default(), cache: HashMap::new() }
+    }
+
+    fn set_engine(&mut self, settings: &EngineSettings, autocorrect: Arc<AutoCorrect>, memory: ChoiceMemory) {
+        // Always show real Bangla here, even when Bijoy output is on.
+        let mut settings = settings.clone();
+        settings.output_bijoy = false;
+        let mut engine = Engine::new(settings);
+        engine.set_autocorrect(autocorrect);
+        engine.set_memory(memory);
+        self.engine = engine;
+        self.cache.clear();
+        self.convert();
+    }
+
+    fn set_input(&mut self, input: String) {
+        self.input = input;
+        self.copied = false;
+        self.convert();
+    }
+
+    fn convert(&mut self) {
+        let input = std::mem::take(&mut self.input);
+        let mut out = String::with_capacity(input.len() * 3);
+        let mut word = String::new();
+        for c in input.chars() {
+            if c.is_whitespace() {
+                self.flush_word(&mut word, &mut out);
+                out.push(c);
+            } else {
+                word.push(c);
+            }
+        }
+        self.flush_word(&mut word, &mut out);
+        self.input = input;
+        self.output = out;
+    }
+
+    fn flush_word(&mut self, word: &mut String, out: &mut String) {
+        if word.is_empty() {
+            return;
+        }
+        let bangla = match self.cache.get(word.as_str()) {
+            Some(b) => b.clone(),
+            None => {
+                self.engine.reset();
+                let b = self.engine.type_text(word);
+                self.cache.insert(word.clone(), b.clone());
+                b
+            }
+        };
+        out.push_str(&bangla);
+        word.clear();
+    }
+}
+
+/// The user's own autocorrect words and remembered choices.
+#[derive(Default)]
+struct Words {
+    loaded: bool,
+    entries: Vec<(String, String)>,
+    from: String,
+    to: String,
+    search: String,
+    notice: Option<Notice>,
+    /// Last removed entry and where it was, for "Undo".
+    undo: Option<(usize, (String, String))>,
+    choices: ChoiceMemory,
+    confirm_forget: bool,
+    forget_notice: Option<Notice>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum UpdateState {
+    Idle,
+    Checking,
+    UpToDate,
+    Available(Release),
+    CheckFailed(String),
+    Installing { release: Release, progress: f32 },
+    Installed(Installed),
+    InstallFailed { release: Release, error: String },
+}
+
+#[derive(Default)]
+struct InputMethod {
+    status: Option<ImStatus>,
+    checking: bool,
+    enabling: bool,
+    notice: Option<Notice>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Welcome {
+    step: usize,
+    /// Opened again from the Help page (go back there when finished).
+    from_help: bool,
+}
+
+impl Welcome {
+    const STEPS: usize = 5;
+}
+
+pub struct App {
+    config: Config,
+    page: Page,
+    welcome: Option<Welcome>,
+    save_error: Option<String>,
+    logo: Option<image::Handle>,
+    io: system::Worker,
+    layouts: Vec<Arc<FixedLayout>>,
+    practice: Practice,
+    advanced_open: bool,
+    typing_restored: bool,
+    words: Words,
+    update: UpdateState,
+    im: InputMethod,
+    cheat: Vec<cheatsheet::Group>,
+    help_notice: Option<Notice>,
+    /// Suggestions for "ami", shown in the text size preview.
+    preview_candidates: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum InstallEvent {
+    Progress(f32),
+    Finished(Result<Installed, String>),
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    WindowOpened(window::Id),
+    Nav(Page),
+    Toggle(Flag),
+    SetLayout(String),
+    SetLanguage(UiLanguage),
+    SetTextSize(TextSize),
+    ToggleAdvanced,
+    RestoreTypingDefaults,
+    Saved(Result<(), String>),
+
+    PracticeInput(String),
+    PracticeExample(&'static str),
+    PracticeClear,
+    PracticeCopy,
+
+    UserDataLoaded(Result<(Vec<(String, String)>, ChoiceMemory), String>),
+    WordFrom(String),
+    WordTo(String),
+    WordSearch(String),
+    WordAdd,
+    WordRemove(String),
+    WordUndo,
+    WordsSaved(Result<(), String>),
+    ForgetAsk,
+    ForgetCancel,
+    ForgetConfirm,
+    Forgotten(Result<(), String>),
+
+    CheckUpdates,
+    UpdateChecked(Result<Check, String>),
+    InstallUpdate,
+    Install(InstallEvent),
+    OpenUrl(String),
+
+    ImRefresh,
+    ImStatusLoaded(Result<ImStatus, String>),
+    ImEnable,
+    ImEnabled(Result<(String, String), String>),
+    ImOpenSettings,
+    ImSettingsOpened(Result<(), String>),
+
+    PrintCheatSheet,
+    CheatSheetOpened(Result<(), String>),
+    OpenLogs,
+    OpenWebsite,
+    Opened(Result<(), String>),
+    ShowWelcome,
+
+    WelcomeBack,
+    WelcomeNext,
+    WelcomeFinish,
+    WelcomeFill,
+}
+
+impl App {
+    fn boot() -> (App, Task<Message>) {
+        let app = App::new(Config::load());
+        let load = Task::perform(
+            app.io.run(|| Ok((userdata::load_user_autocorrect(), userdata::load_choices()))),
+            Message::UserDataLoaded,
+        );
+        let im = app.refresh_im_task();
+        let mut app = app;
+        app.im.checking = true;
+        (app, Task::batch([load, im]))
+    }
+
+    fn new(config: Config) -> App {
+        let welcome = (!config.ui.setup_done).then_some(Welcome { step: 0, from_help: false });
+        let logo = logo_rgba().map(|(w, h, px)| image::Handle::from_rgba(w, h, px));
+        let mut app = App {
+            config,
+            page: Page::Practice,
+            welcome,
+            save_error: None,
+            logo,
+            io: system::Worker::new(),
+            layouts: fixed::builtin_layouts(),
+            practice: Practice::new(),
+            advanced_open: false,
+            typing_restored: false,
+            words: Words::default(),
+            update: UpdateState::Idle,
+            im: InputMethod::default(),
+            cheat: Vec::new(),
+            help_notice: None,
+            preview_candidates: Vec::new(),
+        };
+        app.typing_changed();
+        app
+    }
+
+    pub fn colors(&self) -> Colors {
+        Colors::new(self.config.ui.high_contrast)
+    }
+
+    fn ui(&self) -> Ui {
+        Ui { lang: self.config.ui.language, scale: self.config.ui.text_size.scale(), c: self.colors() }
+    }
+
+    fn autocorrect(&self) -> Arc<AutoCorrect> {
+        Arc::new(AutoCorrect::builtin().with_user_entries(&self.words.entries))
+    }
+
+    /// Typing settings, user words or remembered choices changed: rebuild
+    /// everything that shows typed Bangla.
+    fn typing_changed(&mut self) {
+        let typing = self.config.typing.clone();
+        self.practice.set_engine(&typing, self.autocorrect(), self.words.choices.clone());
+        self.cheat = cheatsheet::groups(parser_options(&typing));
+        self.preview_candidates = preview_candidates(&typing);
+    }
+
+    fn save(&self) -> Task<Message> {
+        let config = self.config.clone();
+        Task::perform(self.io.run(move || config.save().map_err(|e| e.to_string())), Message::Saved)
+    }
+
+    fn save_words(&self) -> Task<Message> {
+        let entries = self.words.entries.clone();
+        Task::perform(
+            self.io.run(move || userdata::save_user_autocorrect(&entries).map_err(|e| e.to_string())),
+            Message::WordsSaved,
+        )
+    }
+
+    fn refresh_im_task(&self) -> Task<Message> {
+        Task::perform(system::background(|| Ok(platform::input_method_status())), Message::ImStatusLoaded)
+    }
+
+    fn refresh_im(&mut self) -> Task<Message> {
+        if self.im.checking || self.im.enabling {
+            return Task::none();
+        }
+        self.im.checking = true;
+        self.refresh_im_task()
+    }
+
+    fn finish_welcome(&mut self) -> Task<Message> {
+        let from_help = self.welcome.is_some_and(|w| w.from_help);
+        self.welcome = None;
+        self.page = if from_help { Page::Help } else { Page::Practice };
+        if self.config.ui.setup_done {
+            return Task::none();
+        }
+        self.config.ui.setup_done = true;
+        self.save()
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::WindowOpened(id) => match window_icon() {
+                Some(icon) => window::set_icon(id, icon),
+                None => Task::none(),
+            },
+            Message::Nav(page) => {
+                self.page = page;
+                self.typing_restored = false;
+                if page == Page::Help {
+                    return self.refresh_im();
+                }
+                Task::none()
+            }
+            Message::Toggle(flag) => {
+                let on = !flag.get(&self.config);
+                flag.set(&mut self.config, on);
+                if flag.affects_typing() {
+                    self.typing_restored = false;
+                    self.typing_changed();
+                }
+                self.save()
+            }
+            Message::SetLayout(id) => {
+                self.config.typing.layout = id;
+                self.typing_restored = false;
+                self.typing_changed();
+                self.save()
+            }
+            Message::SetLanguage(lang) => {
+                self.config.ui.language = lang;
+                self.save()
+            }
+            Message::SetTextSize(size) => {
+                self.config.ui.text_size = size;
+                self.save()
+            }
+            Message::ToggleAdvanced => {
+                self.advanced_open = !self.advanced_open;
+                Task::none()
+            }
+            Message::RestoreTypingDefaults => {
+                self.config.typing = EngineSettings::default();
+                self.typing_restored = true;
+                self.typing_changed();
+                self.save()
+            }
+            Message::Saved(result) => {
+                if let Err(e) = &result {
+                    log::error!("could not save the configuration: {e}");
+                }
+                self.save_error = result.err();
+                Task::none()
+            }
+
+            Message::PracticeInput(text) => {
+                self.practice.set_input(text);
+                Task::none()
+            }
+            Message::PracticeExample(text) => {
+                self.practice.set_input(text.to_string());
+                Task::none()
+            }
+            Message::PracticeClear => {
+                self.practice.set_input(String::new());
+                Task::none()
+            }
+            Message::PracticeCopy => {
+                self.practice.copied = true;
+                iced::clipboard::write(self.practice.output.clone())
+            }
+
+            Message::UserDataLoaded(result) => {
+                match result {
+                    Ok((entries, choices)) => {
+                        self.words.entries = entries;
+                        self.words.choices = choices;
+                    }
+                    Err(e) => log::warn!("could not load the user's words: {e}"),
+                }
+                self.words.loaded = true;
+                self.typing_changed();
+                Task::none()
+            }
+            Message::WordFrom(v) => {
+                self.words.from = v;
+                Task::none()
+            }
+            Message::WordTo(v) => {
+                self.words.to = v;
+                Task::none()
+            }
+            Message::WordSearch(v) => {
+                self.words.search = v;
+                Task::none()
+            }
+            Message::WordAdd => self.add_word(),
+            Message::WordRemove(key) => {
+                let Some(index) = self.words.entries.iter().position(|(k, _)| *k == key) else {
+                    return Task::none();
+                };
+                let entry = self.words.entries.remove(index);
+                self.words.notice = Some(Notice::new(NoticeKind::Ok, Text::with(s::WORDS_REMOVED, entry.0.clone())));
+                self.words.undo = Some((index, entry));
+                self.typing_changed();
+                self.save_words()
+            }
+            Message::WordUndo => {
+                let Some((index, entry)) = self.words.undo.take() else {
+                    return Task::none();
+                };
+                self.words.entries.retain(|(k, _)| *k != entry.0);
+                let index = index.min(self.words.entries.len());
+                self.words.entries.insert(index, entry);
+                self.words.notice = None;
+                self.typing_changed();
+                self.save_words()
+            }
+            Message::WordsSaved(result) => {
+                if let Err(e) = result {
+                    log::error!("could not save the user's words: {e}");
+                    self.words.undo = None;
+                    self.words.notice = Some(Notice::error(s::WORDS_SAVE_FAILED, e));
+                }
+                Task::none()
+            }
+            Message::ForgetAsk => {
+                self.words.confirm_forget = true;
+                self.words.forget_notice = None;
+                Task::none()
+            }
+            Message::ForgetCancel => {
+                self.words.confirm_forget = false;
+                Task::none()
+            }
+            Message::ForgetConfirm => {
+                self.words.confirm_forget = false;
+                Task::perform(self.io.run(clear_remembered_choices), Message::Forgotten)
+            }
+            Message::Forgotten(result) => {
+                match result {
+                    Ok(()) => {
+                        self.words.choices = ChoiceMemory::default();
+                        self.words.forget_notice = Some(Notice::new(NoticeKind::Ok, Text::of(s::FORGET_DONE)));
+                        self.typing_changed();
+                    }
+                    Err(e) => {
+                        log::error!("could not clear remembered choices: {e}");
+                        self.words.forget_notice = Some(Notice::error(s::FORGET_FAILED, e));
+                    }
+                }
+                Task::none()
+            }
+
+            Message::CheckUpdates => {
+                if matches!(self.update, UpdateState::Checking | UpdateState::Installing { .. }) {
+                    return Task::none();
+                }
+                self.update = UpdateState::Checking;
+                Task::perform(system::background(updater::check), Message::UpdateChecked)
+            }
+            Message::UpdateChecked(result) => {
+                self.update = match result {
+                    Ok(Check::UpToDate) => UpdateState::UpToDate,
+                    Ok(Check::Available(release)) => UpdateState::Available(release),
+                    Err(e) => {
+                        log::warn!("update check failed: {e}");
+                        UpdateState::CheckFailed(e)
+                    }
+                };
+                if matches!(self.update, UpdateState::UpToDate | UpdateState::Available(_)) {
+                    self.config.updates.last_check = unix_now();
+                    return self.save();
+                }
+                Task::none()
+            }
+            Message::InstallUpdate => {
+                let release = match &self.update {
+                    UpdateState::Available(r) | UpdateState::InstallFailed { release: r, .. } => r.clone(),
+                    _ => return Task::none(),
+                };
+                self.update = UpdateState::Installing { release: release.clone(), progress: 0.0 };
+                Task::run(install_update(release), Message::Install)
+            }
+            Message::Install(InstallEvent::Progress(p)) => {
+                if let UpdateState::Installing { progress, .. } = &mut self.update {
+                    *progress = p.clamp(0.0, 1.0);
+                }
+                Task::none()
+            }
+            Message::Install(InstallEvent::Finished(result)) => {
+                let release = match &self.update {
+                    UpdateState::Installing { release, .. } => release.clone(),
+                    _ => return Task::none(),
+                };
+                match result {
+                    Ok(Installed::InstallerStarted) => {
+                        log::info!("update installer started; closing the settings window");
+                        self.update = UpdateState::Installed(Installed::InstallerStarted);
+                        iced::exit()
+                    }
+                    Ok(done) => {
+                        self.update = UpdateState::Installed(done);
+                        Task::none()
+                    }
+                    Err(error) => {
+                        log::error!("update install failed: {error}");
+                        self.update = UpdateState::InstallFailed { release, error };
+                        Task::none()
+                    }
+                }
+            }
+            Message::OpenUrl(url) => Task::perform(system::background(move || system::open(&url)), Message::Opened),
+
+            Message::ImRefresh => self.refresh_im(),
+            Message::ImStatusLoaded(result) => {
+                self.im.checking = false;
+                self.im.status = Some(result.unwrap_or_else(ImStatus::Unknown));
+                if let Some(ImStatus::Unknown(detail)) = &self.im.status {
+                    log::warn!("input method status unknown: {detail}");
+                }
+                Task::none()
+            }
+            Message::ImEnable => {
+                if self.im.enabling {
+                    return Task::none();
+                }
+                self.im.enabling = true;
+                self.im.notice = None;
+                Task::perform(system::background(platform::enable_input_method), Message::ImEnabled)
+            }
+            Message::ImEnabled(result) => {
+                self.im.enabling = false;
+                self.im.notice = Some(match result {
+                    Ok((bn, en)) => Notice::new(NoticeKind::Ok, Text::Pair(bn, en)),
+                    Err(e) => {
+                        log::error!("could not enable the input method: {e}");
+                        Notice::error(s::IM_ENABLE_FAILED, e)
+                    }
+                });
+                self.refresh_im()
+            }
+            Message::ImOpenSettings => {
+                Task::perform(system::background(platform::open_system_keyboard_settings), Message::ImSettingsOpened)
+            }
+            Message::ImSettingsOpened(result) => {
+                if let Err(e) = result {
+                    log::warn!("could not open the keyboard settings: {e}");
+                    self.im.notice = Some(Notice::error(s::OPEN_FAILED, e));
+                }
+                Task::none()
+            }
+
+            Message::PrintCheatSheet => {
+                let (bn, en) = platform::how_to_switch();
+                let lang = self.config.ui.language;
+                let page = cheatsheet::html(lang, &self.cheat, if lang == UiLanguage::Bangla { bn } else { en });
+                Task::perform(system::background(move || print_cheat_sheet(&page)), Message::CheatSheetOpened)
+            }
+            Message::CheatSheetOpened(result) => {
+                self.help_notice = Some(match result {
+                    Ok(()) => Notice::new(
+                        NoticeKind::Ok,
+                        Text::of(if cfg!(target_os = "macos") { s::HELP_PRINT_OPENED_MAC } else { s::HELP_PRINT_OPENED }),
+                    ),
+                    Err(e) => Notice::error(s::HELP_PRINT_FAILED, e),
+                });
+                Task::none()
+            }
+            Message::OpenLogs => Task::perform(
+                system::background(|| {
+                    let dir = paths::log_dir().ok_or("no data directory")?;
+                    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                    system::open_path(&dir)
+                }),
+                Message::Opened,
+            ),
+            Message::OpenWebsite => {
+                Task::perform(system::background(|| system::open(avro_shared::HOMEPAGE)), Message::Opened)
+            }
+            Message::Opened(result) => {
+                if let Err(e) = result {
+                    log::warn!("could not open: {e}");
+                    self.help_notice = Some(Notice::error(s::OPEN_FAILED, e));
+                }
+                Task::none()
+            }
+            Message::ShowWelcome => {
+                self.welcome = Some(Welcome { step: 0, from_help: true });
+                Task::none()
+            }
+
+            Message::WelcomeBack => {
+                if let Some(w) = &mut self.welcome {
+                    w.step = w.step.saturating_sub(1);
+                }
+                Task::none()
+            }
+            Message::WelcomeNext => {
+                let Some(w) = &mut self.welcome else { return Task::none() };
+                w.step = (w.step + 1).min(Welcome::STEPS - 1);
+                if w.step == 3 {
+                    return self.refresh_im();
+                }
+                Task::none()
+            }
+            Message::WelcomeFinish => self.finish_welcome(),
+            Message::WelcomeFill => {
+                self.practice.set_input(WELCOME_SENTENCE.to_string());
+                Task::none()
+            }
+        }
+    }
+
+    fn add_word(&mut self) -> Task<Message> {
+        if !self.words.loaded {
+            return Task::none();
+        }
+        let opts = parser_options(&self.config.typing);
+        let from = self.words.from.trim();
+        let to = self.words.to.trim();
+        if from.is_empty() || to.is_empty() {
+            self.words.notice = Some(Notice::new(NoticeKind::Error, Text::of(s::WORDS_NEED_BOTH)));
+            return Task::none();
+        }
+        if from.contains(char::is_whitespace) {
+            self.words.notice = Some(Notice::new(NoticeKind::Error, Text::of(s::WORDS_ONE_WORD)));
+            return Task::none();
+        }
+        // Store the spellings the way the engine looks them up.
+        let key = phonetic::correct_case(from, opts);
+        let value = phonetic::correct_case(to, opts);
+        let notice = match self.words.entries.iter_mut().find(|(k, _)| *k == key) {
+            Some(entry) => {
+                entry.1 = value;
+                s::WORDS_UPDATED
+            }
+            None => {
+                self.words.entries.push((key.clone(), value));
+                self.words.entries.sort_by_key(|(k, _)| k.to_lowercase());
+                s::WORDS_ADDED
+            }
+        };
+        self.words.notice = Some(Notice::new(NoticeKind::Ok, Text::with(notice, key)));
+        self.words.undo = None;
+        self.words.from.clear();
+        self.words.to.clear();
+        self.typing_changed();
+        self.save_words()
+    }
+
+    fn view(&self) -> Element<'_, Message> {
+        let ui = self.ui();
+        let content = match &self.welcome {
+            Some(w) => welcome::view(self, *w, ui),
+            None => self.main_view(ui),
+        };
+        container(content).width(Length::Fill).height(Length::Fill).style(style::page(ui.c)).into()
+    }
+
+    fn main_view(&self, ui: Ui) -> Element<'_, Message> {
+        let page: Element<'_, Message> = match self.page {
+            Page::Practice => practice::view(self, ui),
+            Page::Typing => typing::view(self, ui),
+            Page::Words => words::view(self, ui),
+            Page::Look => look::view(self, ui),
+            Page::Updates => updates::view(self, ui),
+            Page::Help => help::view(self, ui),
+        };
+        let mut body = column![].spacing(ui.gap(20.0));
+        if let Some(e) = &self.save_error {
+            body = body.push(Notice::error(s::SAVE_FAILED, e.clone()).view(ui));
+        }
+        body = body.push(page);
+        let content = widgets::scroll(
+            ui,
+            container(container(body).max_width(ui.content_max_width())).padding(ui.gap(32.0)).width(Length::Fill),
+        );
+        row![self.sidebar(ui), content].into()
+    }
+
+    fn logo(&self, size: f32) -> Element<'_, Message> {
+        match &self.logo {
+            Some(handle) => image(handle.clone()).width(size).height(size).into(),
+            None => space().width(size).height(size).into(),
+        }
+    }
+
+    fn sidebar(&self, ui: Ui) -> Element<'_, Message> {
+        let header = row![self.logo(ui.gap(52.0)), widgets::bold(ui.t(s::APP_NAME), ui.body()).color(ui.c.on_sidebar)]
+            .spacing(ui.gap(12.0))
+            .align_y(Alignment::Center);
+        let mut nav = column![].spacing(ui.gap(8.0));
+        for page in Page::ALL {
+            let selected = page == self.page;
+            let fg = if selected { ui.c.on_sidebar_selected } else { ui.c.on_sidebar };
+            // A bar in front of the selected entry: the state is shown by
+            // shape and weight too, not by colour alone.
+            let marker = container(space())
+                .width(ui.gap(6.0))
+                .height(ui.body() * 1.4)
+                .style(move |_: &iced::Theme| container::Style {
+                    background: selected.then(|| fg.into()),
+                    border: iced::Border { radius: 3.0.into(), ..Default::default() },
+                    ..Default::default()
+                });
+            let label = widgets::bold(ui.t(page.title()), ui.body() * 1.05).color(fg);
+            nav = nav.push(
+                button(row![marker, label].spacing(ui.gap(12.0)).align_y(Alignment::Center))
+                    .width(Length::Fill)
+                    .padding(Padding::from([ui.gap(12.0), ui.gap(14.0)]))
+                    .style(style::nav_button(ui.c, selected))
+                    .on_press(Message::Nav(page)),
+            );
+        }
+        let other_language = match self.config.ui.language {
+            UiLanguage::Bangla => UiLanguage::English,
+            UiLanguage::English => UiLanguage::Bangla,
+        };
+        let language = button(
+            widgets::bold(ui.t(s::SWITCH_TO_OTHER_LANGUAGE), ui.body())
+                .width(Length::Fill)
+                .align_x(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding(ui.button_padding())
+        .style(style::secondary_button(ui.c))
+        .on_press(Message::SetLanguage(other_language));
+        let version = widgets::txt(format!("{} {}", avro_shared::APP_NAME, avro_shared::VERSION), ui.small())
+            .color(ui.c.on_sidebar);
+        let col = column![header, nav, space().height(Length::Fill), language, version]
+            .spacing(ui.gap(20.0))
+            .padding(ui.gap(18.0))
+            .height(Length::Fill);
+        container(widgets::scroll(ui, col))
+            .width(ui.sidebar_width())
+            .height(Length::Fill)
+            .style(style::sidebar(ui.c))
+            .into()
+    }
+}
+
+/// Suggestions the engine offers for "ami" (text size preview).
+fn preview_candidates(typing: &EngineSettings) -> Vec<String> {
+    let mut settings = typing.clone();
+    settings.layout = avro_core::PHONETIC_LAYOUT_ID.to_string();
+    settings.suggestions = true;
+    settings.output_bijoy = false;
+    let mut engine = Engine::new(settings);
+    for c in "ami".chars() {
+        if let Some((code, shift)) = key_for_us_char(c) {
+            engine.process_key(&KeyInput::new(code, Modifiers { shift, ..Default::default() }));
+        }
+    }
+    let mut items: Vec<String> = engine.candidates().to_vec();
+    items.truncate(4);
+    if items.is_empty() {
+        items.push("আমি".into());
+    }
+    items
+}
+
+/// Empty the remembered-choices file.
+fn clear_remembered_choices() -> Result<(), String> {
+    let path = paths::choices_file().ok_or("no data directory")?;
+    if !path.exists() {
+        return Ok(());
+    }
+    avro_shared::config::write_atomic(&path, ChoiceMemory::default().serialize().as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn print_cheat_sheet(html: &str) -> Result<(), String> {
+    let path = std::env::temp_dir().join("avro-keyboard-revived-cheat-sheet.html");
+    std::fs::write(&path, html).map_err(|e| format!("{}: {e}", path.display()))?;
+    system::open_path(&path)
+}
+
+/// Download and install `release` on a background thread, streaming
+/// progress (throttled to whole percents) and the result.
+fn install_update(release: Release) -> impl iced::futures::Stream<Item = InstallEvent> {
+    let (tx, rx) = iced::futures::channel::mpsc::unbounded();
+    let spawned = std::thread::Builder::new().name("avro-update-install".into()).spawn({
+        let tx = tx.clone();
+        move || {
+            let last = std::cell::Cell::new(-1i32);
+            let progress = |p: f32| {
+                let percent = (p.clamp(0.0, 1.0) * 100.0) as i32;
+                if percent != last.get() {
+                    last.set(percent);
+                    let _ = tx.unbounded_send(InstallEvent::Progress(p));
+                }
+            };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| updater::install(&release, &progress)))
+                .unwrap_or_else(|_| Err("internal error (the installer crashed)".into()));
+            let _ = tx.unbounded_send(InstallEvent::Finished(result));
+        }
+    });
+    if let Err(e) = spawned {
+        let _ = tx.unbounded_send(InstallEvent::Finished(Err(format!("could not start the installer: {e}"))));
+    }
+    rx
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn practice_converts_word_by_word_like_the_engine() {
+        let mut p = Practice::new();
+        p.set_engine(&EngineSettings::default(), Arc::new(AutoCorrect::builtin()), ChoiceMemory::default());
+        for sentence in ["ami tOmake bhalObasi", "kemon achen?", "  bangladesh  amar desh. ", "dhaka"] {
+            p.set_input(sentence.to_string());
+            let mut whole = Engine::default();
+            assert_eq!(p.output, whole.type_text(sentence), "{sentence}");
+        }
+        p.set_input("ami banglay likhte pari".into());
+        assert_eq!(p.output, "আমি বাংলা\u{9DF} লিখতে পারি");
+    }
+
+    #[test]
+    fn practice_ignores_bijoy_output() {
+        let settings = EngineSettings { output_bijoy: true, ..Default::default() };
+        let mut p = Practice::new();
+        p.set_engine(&settings, Arc::new(AutoCorrect::builtin()), ChoiceMemory::default());
+        p.set_input("ami".into());
+        assert_eq!(p.output, "আমি");
+    }
+
+    #[test]
+    fn flags_round_trip() {
+        let mut c = Config::default();
+        for flag in [Flag::Suggestions, Flag::Bijoy, Flag::OldStyleTyping, Flag::HighContrast, Flag::AutoUpdate] {
+            let before = flag.get(&c);
+            flag.set(&mut c, !before);
+            assert_eq!(flag.get(&c), !before);
+        }
+        assert!(c.typing.output_bijoy && c.ui.high_contrast && !c.updates.automatic);
+    }
+
+    #[test]
+    fn welcome_shows_until_setup_is_done() {
+        let app = App::new(Config::default());
+        assert!(app.welcome.is_some());
+        let mut config = Config::default();
+        config.ui.setup_done = true;
+        assert!(App::new(config).welcome.is_none());
+    }
+
+    #[test]
+    fn adding_words_normalises_and_validates() {
+        let mut app = App::new(Config::default());
+        app.words.loaded = true;
+        app.words.from = "two words".into();
+        app.words.to = "x".into();
+        let _ = app.add_word();
+        assert!(app.words.entries.is_empty());
+        assert_eq!(app.words.notice.as_ref().map(|n| n.kind), Some(NoticeKind::Error));
+
+        // Capitals that mean nothing special are lowered ("B"), meaningful
+        // ones are kept ("D" is ড), exactly like the engine's lookup.
+        app.words.from = "BdD".into();
+        app.words.to = "Bangladesh".into();
+        let _ = app.add_word();
+        assert_eq!(app.words.entries, vec![("bdD".to_string(), "bangladesh".to_string())]);
+        // The practice box uses the new word right away.
+        app.practice.set_input("BdD".into());
+        assert_eq!(app.practice.output, "বাংলাদেশ");
+
+        app.words.from = "bdD".into();
+        app.words.to = "Dhaka".into();
+        let _ = app.add_word();
+        assert_eq!(app.words.entries, vec![("bdD".to_string(), "Dhaka".to_string())]);
+    }
+
+    #[test]
+    fn preview_has_suggestions() {
+        let items = preview_candidates(&EngineSettings::default());
+        assert_eq!(items.first().map(String::as_str), Some("আমি"));
+    }
 }
