@@ -1,0 +1,221 @@
+//! Registering the text service with Windows.
+//!
+//! * `regsvr32 avro_tsf.dll` (run by the installer as administrator) calls
+//!   [`register_server`]: COM class + TSF input profiles + capabilities.
+//! * The settings app calls [`enable_for_current_user`] to add
+//!   "Bangla — Avro Keyboard Revived" to the user's input methods.
+
+use std::ffi::c_void;
+use std::path::PathBuf;
+
+use windows::Win32::Foundation::{ERROR_SUCCESS, MAX_PATH};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::Registry::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::TextServices::*;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_core::{s, w, BOOL, GUID, PCWSTR};
+
+use crate::guids::*;
+use crate::util::{wide, wide_z};
+
+const DESCRIPTION: &str = "Avro Keyboard Revived";
+/// Keyboard layout used underneath the text service (US English), so
+/// English typing and key positions behave as expected.
+const PREFERRED_LAYOUT_US: u32 = 0x0000_0409;
+
+const CATEGORIES: [GUID; 4] = [
+    GUID_TFCAT_TIP_KEYBOARD,
+    GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
+    GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
+    GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
+];
+
+pub const PROFILES: [(u16, GUID); 2] = [(LANGID_BN_BD, PROFILE_BN_BD), (LANGID_BN_IN, PROFILE_BN_IN)];
+
+fn clsid_key() -> String {
+    format!("SOFTWARE\\Classes\\CLSID\\{{{CLSID_TEXT_SERVICE:?}}}")
+}
+
+/// Full path of this DLL.
+pub fn dll_path() -> windows_core::Result<String> {
+    let mut buf = vec![0u16; MAX_PATH as usize * 4];
+    let n = unsafe { GetModuleFileNameW(Some(crate::dll_instance().into()), &mut buf) } as usize;
+    if n == 0 {
+        return Err(windows_core::Error::from_thread());
+    }
+    Ok(String::from_utf16_lossy(&buf[..n]))
+}
+
+fn set_string(key: HKEY, name: Option<&str>, value: &str) -> windows_core::Result<()> {
+    let data = wide_z(value);
+    let name_w = name.map(wide_z);
+    let bytes = unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 2) };
+    let r = unsafe {
+        RegSetValueExW(
+            key,
+            name_w.as_ref().map(|n| PCWSTR(n.as_ptr())).unwrap_or(PCWSTR::null()),
+            Some(0),
+            REG_SZ,
+            Some(bytes),
+        )
+    };
+    if r == ERROR_SUCCESS { Ok(()) } else { Err(r.to_hresult().into()) }
+}
+
+fn create_key(parent: HKEY, path: &str) -> windows_core::Result<HKEY> {
+    let p = wide_z(path);
+    let mut key = HKEY::default();
+    let r = unsafe {
+        RegCreateKeyExW(parent, PCWSTR(p.as_ptr()), Some(0), None, REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut key, None)
+    };
+    if r == ERROR_SUCCESS { Ok(key) } else { Err(r.to_hresult().into()) }
+}
+
+struct ComInit(bool);
+
+impl ComInit {
+    fn new() -> Self {
+        Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
+    }
+}
+
+impl Drop for ComInit {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// `DllRegisterServer`.
+pub fn register_server() -> windows_core::Result<()> {
+    let path = dll_path()?;
+    unsafe {
+        let key = create_key(HKEY_LOCAL_MACHINE, &clsid_key())?;
+        set_string(key, None, DESCRIPTION)?;
+        let _ = RegCloseKey(key);
+        let key = create_key(HKEY_LOCAL_MACHINE, &format!("{}\\InprocServer32", clsid_key()))?;
+        set_string(key, None, &path)?;
+        set_string(key, Some("ThreadingModel"), "Apartment")?;
+        let _ = RegCloseKey(key);
+    }
+    let _com = ComInit::new();
+    unsafe {
+        let mgr: ITfInputProcessorProfileMgr = CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
+        let desc = wide(DESCRIPTION);
+        let icon = wide(&path);
+        for (lang, profile) in PROFILES {
+            mgr.RegisterProfile(
+                &CLSID_TEXT_SERVICE,
+                lang,
+                &profile,
+                &desc,
+                &icon,
+                0,
+                HKL::default(),
+                PREFERRED_LAYOUT_US,
+                true,
+                0,
+            )?;
+        }
+        let cats: ITfCategoryMgr = CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
+        for cat in CATEGORIES {
+            cats.RegisterCategory(&CLSID_TEXT_SERVICE, &cat, &CLSID_TEXT_SERVICE)?;
+        }
+    }
+    Ok(())
+}
+
+/// `DllUnregisterServer`.
+pub fn unregister_server() -> windows_core::Result<()> {
+    {
+        let _com = ComInit::new();
+        unsafe {
+            if let Ok(mgr) = CoCreateInstance::<_, ITfInputProcessorProfileMgr>(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER) {
+                for (lang, profile) in PROFILES {
+                    let _ = mgr.UnregisterProfile(&CLSID_TEXT_SERVICE, lang, &profile, 0);
+                }
+            }
+            if let Ok(cats) = CoCreateInstance::<_, ITfCategoryMgr>(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER) {
+                for cat in CATEGORIES {
+                    let _ = cats.UnregisterCategory(&CLSID_TEXT_SERVICE, &cat, &CLSID_TEXT_SERVICE);
+                }
+            }
+        }
+    }
+    let k = wide_z(&clsid_key());
+    unsafe {
+        let _ = RegDeleteTreeW(HKEY_LOCAL_MACHINE, PCWSTR(k.as_ptr()));
+    }
+    Ok(())
+}
+
+/// Is the COM class registered (the input method is installed)?
+pub fn is_installed() -> bool {
+    let k = wide_z(&format!("{}\\InprocServer32", clsid_key()));
+    let mut key = HKEY::default();
+    let r = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(k.as_ptr()), Some(0), KEY_READ, &mut key) };
+    if r == ERROR_SUCCESS {
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
+        true
+    } else {
+        false
+    }
+}
+
+/// Is "Bangla — Avro Keyboard Revived" in the current user's input methods?
+pub fn is_enabled_for_current_user() -> bool {
+    let _com = ComInit::new();
+    unsafe {
+        let Ok(profiles) = CoCreateInstance::<_, ITfInputProcessorProfiles>(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER) else {
+            return false;
+        };
+        PROFILES.iter().any(|(lang, profile)| {
+            profiles.IsEnabledLanguageProfile(&CLSID_TEXT_SERVICE, *lang, profile).map(|b| b.as_bool()).unwrap_or(false)
+        })
+    }
+}
+
+type InstallLayoutOrTipFn = unsafe extern "system" fn(PCWSTR, u32) -> BOOL;
+
+/// Add the input method to the current user's language list (adds the
+/// Bangla language if needed). Uses `InstallLayoutOrTip` from input.dll.
+pub fn enable_for_current_user() -> windows_core::Result<()> {
+    unsafe {
+        let lib = LoadLibraryW(w!("input.dll"))?;
+        let Some(f) = GetProcAddress(lib, s!("InstallLayoutOrTip")) else {
+            return Err(windows_core::Error::from_thread());
+        };
+        let f: InstallLayoutOrTipFn = std::mem::transmute::<unsafe extern "system" fn() -> isize, InstallLayoutOrTipFn>(f);
+        let tip = wide_z(&layout_or_tip_string(LANGID_BN_BD, &PROFILE_BN_BD));
+        if f(PCWSTR(tip.as_ptr()), 0).as_bool() {
+            Ok(())
+        } else {
+            Err(windows_core::Error::from_thread())
+        }
+    }
+}
+
+/// Start the settings app (installed next to the `tsf` folder).
+pub fn launch_settings_app() {
+    let Ok(dll) = dll_path() else { return };
+    let mut p = PathBuf::from(dll);
+    // <install>\tsf\<version>\avro_tsf_x64.dll -> <install>\AvroKeyboardRevived.exe
+    for _ in 0..3 {
+        p.pop();
+        let exe = p.join("AvroKeyboardRevived.exe");
+        if exe.exists() {
+            let exe_w = wide_z(&exe.to_string_lossy());
+            unsafe {
+                ShellExecuteW(None, w!("open"), PCWSTR(exe_w.as_ptr()), None, None, SW_SHOWNORMAL);
+            }
+            return;
+        }
+    }
+    let _: *const c_void = std::ptr::null();
+}

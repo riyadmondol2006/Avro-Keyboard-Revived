@@ -7,6 +7,7 @@
 use std::env;
 use std::path::PathBuf;
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn home() -> Option<PathBuf> {
     env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
 }

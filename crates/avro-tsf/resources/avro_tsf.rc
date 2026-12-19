@@ -1,0 +1,30 @@
+// Icons: 100 = app (shown in the Windows language list), 101/102 = mode.
+100 ICON "../../../assets/logo/avro-keyboard-revived.ico"
+101 ICON "../../../assets/logo/mode-bangla.ico"
+102 ICON "../../../assets/logo/mode-english.ico"
+
+1 VERSIONINFO
+FILEVERSION     @V1@,@V2@,@V3@,0
+PRODUCTVERSION  @V1@,@V2@,@V3@,0
+FILEOS          0x40004
+FILETYPE        0x2
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Avro Keyboard Revived"
+      VALUE "FileDescription", "Avro Keyboard Revived - Bangla input method"
+      VALUE "FileVersion", "@VERSION@"
+      VALUE "InternalName", "avro_tsf"
+      VALUE "LegalCopyright", "Mozilla Public License 2.0"
+      VALUE "OriginalFilename", "avro_tsf.dll"
+      VALUE "ProductName", "Avro Keyboard Revived"
+      VALUE "ProductVersion", "@VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

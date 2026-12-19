@@ -79,8 +79,9 @@ pub struct UiSettings {
     /// Show the small hint line (what you typed in English) above suggestions.
     pub show_typed_letters: bool,
     /// Keyboard shortcut that switches between Bangla and English inside
-    /// the input method (Windows). Empty = none. Examples: "Ctrl+Space",
-    /// "F12", "Ctrl+Alt+B".
+    /// the input method. Empty = none. Examples: "F12" (Avro's classic
+    /// key, the Windows default), "Ctrl+Space", "Ctrl+Alt+B". On Linux and
+    /// macOS the system shortcut (Super+Space / Ctrl+Space) also works.
     pub toggle_shortcut: String,
     /// The welcome guide has been completed.
     pub setup_done: bool,
@@ -94,7 +95,7 @@ impl Default for UiSettings {
             high_contrast: false,
             show_mode_banner: true,
             show_typed_letters: true,
-            toggle_shortcut: if cfg!(target_os = "windows") { "Ctrl+Space".into() } else { String::new() },
+            toggle_shortcut: if cfg!(target_os = "windows") { "F12".into() } else { String::new() },
             setup_done: false,
         }
     }

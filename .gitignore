@@ -19,3 +19,4 @@
 *.key
 *.pem
 /.signing/
+crates/avro-tsf/resources/*.generated.rc
