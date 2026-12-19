@@ -3,6 +3,13 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Dry run: build every package (no release) when packaging changes.
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+      - "crates/avro-imk/**"
+      - "crates/avro-tsf/**"
   workflow_dispatch:
     inputs:
       publish:
@@ -28,7 +35,7 @@ jobs:
       - id: v
         run: |
           CARGO_VERSION=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [ "${{ github.ref_type }}" = "tag" ]; then
             TAG="${{ github.ref_name }}"
           else
             TAG="v$CARGO_VERSION"
@@ -164,7 +171,7 @@ jobs:
   publish:
     name: Publish GitHub release
     needs: [version, windows, macos, linux]
-    if: github.event_name == 'push' || inputs.publish
+    if: github.ref_type == 'tag' || inputs.publish
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
