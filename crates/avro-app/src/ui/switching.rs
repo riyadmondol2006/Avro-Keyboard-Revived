@@ -36,7 +36,8 @@ pub fn system_keys(english: &str) -> Option<Vec<Key>> {
     } else if has("Alt + Shift") {
         Some(vec![Key::name("Alt"), Key::name("Shift")])
     } else if has("Super") && has("Space") {
-        Some(vec![Key::Logo("Super"), Key::name("Space")])
+        // The Super key is the one with the Windows logo on PC keyboards.
+        Some(vec![Key::Logo("Windows"), Key::name("Space")])
     } else if has("Control") && has("Space") {
         Some(vec![Key::name("Control"), Key::name("Space")])
     } else if has("Ctrl") && has("Space") {
@@ -208,7 +209,9 @@ pub fn panel<'a>(
     // The full sentence adds details such as the taskbar button, unless it
     // names a switch key the user has since changed.
     let sentence_agrees = !sentence.contains("F12") || toggle == shortcut_keys("F12");
-    if system.is_some() && sentence_agrees && !sentence.is_empty() {
+    // On Linux the sentence only repeats the keys drawn above.
+    let repeats = en.contains("Super");
+    if system.is_some() && sentence_agrees && !repeats && !sentence.is_empty() {
         col = col.push(w::muted(ui, sentence));
     }
     col.into()
@@ -233,7 +236,7 @@ mod tests {
         let gnome = "To switch between Bangla and English, hold the Super key (the key with the Windows logo) and press Space.";
         assert_eq!(
             system_keys(gnome),
-            Some(vec![Key::Logo("Super"), Key::name("Space")])
+            Some(vec![Key::Logo("Windows"), Key::name("Space")])
         );
         let other = "To switch between Bangla and English, hold the Ctrl key and press Space.";
         assert_eq!(

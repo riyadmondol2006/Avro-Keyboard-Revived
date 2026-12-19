@@ -31,10 +31,7 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
         w::secondary(ui, ui.t(s::HELP_LOGS), Some(Message::OpenLogs)),
         w::muted(ui, ui.t(s::HELP_LOGS_DESC)),
         w::secondary(ui, ui.t(s::HELP_WEBSITE), Some(Message::OpenWebsite)),
-        w::muted(
-            ui,
-            format!("{}  {}", ui.t(s::HELP_WEBSITE_DESC), avro_shared::HOMEPAGE)
-        ),
+        w::muted(ui, ui.t(s::HELP_WEBSITE_DESC)),
     ]
     .spacing(ui.gap(14.0));
 

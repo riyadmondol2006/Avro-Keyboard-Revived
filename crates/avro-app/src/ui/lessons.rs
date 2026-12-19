@@ -64,7 +64,7 @@ pub const LESSONS: [Lesson; 10] = [
         typed: "bhalO",
         bangla: "ভালো",
         tip: t(
-            "বড় হাতের O দিলে ো-কার হয়। Shift চাবি চেপে ধরে o চাপুন।",
+            "বড় হাতের O দিলে ও-কার হয় (লো)। Shift চাবি চেপে ধরে o চাপুন।",
             "A capital O gives ো. Hold the Shift key and press o.",
         ),
         pick: false,

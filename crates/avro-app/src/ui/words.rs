@@ -41,6 +41,8 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
         Some(Message::WordAdd),
         ui.body() * 1.15,
     ));
+    // The hint comes before the box: it needs English letters.
+    add = add.push(w::muted(ui, ui.t(s::WORDS_TO_HINT)));
     add = add.push(w::labelled_input(
         ui,
         ui.t(s::WORDS_TO_LABEL),
@@ -50,7 +52,6 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
         Some(Message::WordAdd),
         ui.body() * 1.15,
     ));
-    add = add.push(w::muted(ui, ui.t(s::WORDS_TO_HINT)));
     if !words.to.trim().is_empty() {
         add = add.push(
             row![

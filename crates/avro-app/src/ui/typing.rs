@@ -59,22 +59,11 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
         }
     }
 
-    col = col.push(w::h2(ui, ui.t(s::SWITCH_KEY_HEADING)));
-    col = col.push(w::muted(ui, ui.t(s::SWITCH_KEY_NOTE)));
-    for (spec, label) in [
-        ("F12", s::SWITCH_KEY_F12),
-        ("Ctrl+Space", s::SWITCH_KEY_CTRL_SPACE),
-        ("Ctrl+Alt+B", s::SWITCH_KEY_CTRL_ALT_B),
-        ("", s::SWITCH_KEY_NONE),
-    ] {
-        let selected = c.ui.toggle_shortcut.eq_ignore_ascii_case(spec);
-        col = col.push(w::choice(
-            ui,
-            selected,
-            ui.t(label),
-            Vec::new(),
-            Message::SetShortcut(spec.to_string()),
-        ));
+    // On Windows the switch key matters to everyone (F12). On Linux and
+    // macOS the system's own shortcut does the job, so it is advanced.
+    let switch_key_main = cfg!(target_os = "windows");
+    if switch_key_main {
+        col = switch_key_choices(col, ui, c);
     }
 
     let advanced_label = if app.advanced_open {
@@ -89,6 +78,9 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
     ));
     if app.advanced_open {
         col = col.push(w::muted(ui, ui.t(s::ADVANCED_NOTE)));
+        if !switch_key_main {
+            col = switch_key_choices(col, ui, c);
+        }
         for flag in [
             Flag::DictionaryFirst,
             Flag::TabNext,
@@ -100,12 +92,19 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
             col = col.push(toggle(ui, c, flag));
         }
         let (title, desc) = Flag::Bijoy.texts();
+        // Turning Bijoy on is asked first: it makes text unreadable for
+        // everyone without the old fonts.
+        let bijoy_message = if c.typing.output_bijoy {
+            Message::Toggle(Flag::Bijoy)
+        } else {
+            Message::BijoyAsk
+        };
         col = col.push(w::toggle_with(
             ui,
             title,
             desc,
             c.typing.output_bijoy,
-            Message::Toggle(Flag::Bijoy),
+            bijoy_message,
             Some(w::notice(
                 ui,
                 NoticeKind::Warning,
@@ -113,6 +112,18 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
                 None,
             )),
         ));
+        if app.confirm_bijoy {
+            col = col.push(w::bold(ui.t(s::BIJOY_CONFIRM), ui.body()).color(ui.c.text));
+            col = col.push(
+                row![
+                    w::danger(ui, ui.t(s::BIJOY_YES), Message::Toggle(Flag::Bijoy)),
+                    w::secondary(ui, ui.t(s::BIJOY_NO), Some(Message::BijoyCancel)),
+                ]
+                .spacing(ui.gap(14.0))
+                .wrap()
+                .vertical_spacing(ui.gap(12.0)),
+            );
+        }
         col = col.push(w::h2(ui, ui.t(s::FIXED_RULES_HEADING)));
         for flag in [
             Flag::VowelForming,
@@ -152,6 +163,44 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
     }
     col = col.push(w::muted(ui, ui.t(s::SAVED_AUTOMATICALLY)));
     col.into()
+}
+
+/// The four choices of the Bangla/English switch key.
+fn switch_key_choices<'a>(
+    mut col: iced::widget::Column<'a, Message>,
+    ui: Ui,
+    c: &avro_shared::Config,
+) -> iced::widget::Column<'a, Message> {
+    col = col.push(w::h2(ui, ui.t(s::SWITCH_KEY_HEADING)));
+    col = col.push(w::muted(ui, ui.t(s::SWITCH_KEY_NOTE)));
+    for (spec, label) in [
+        ("F12", s::SWITCH_KEY_F12),
+        ("Ctrl+Space", s::SWITCH_KEY_CTRL_SPACE),
+        ("Ctrl+Alt+B", s::SWITCH_KEY_CTRL_ALT_B),
+        ("", s::SWITCH_KEY_NONE),
+    ] {
+        let selected = c.ui.toggle_shortcut.eq_ignore_ascii_case(spec);
+        col = col.push(w::choice(
+            ui,
+            selected,
+            ui.t(label),
+            Vec::new(),
+            Message::SetShortcut(spec.to_string()),
+        ));
+    }
+    col
+}
+
+/// One plain line on who a fixed keyboard is for.
+fn layout_note(id: &str) -> Option<s::T> {
+    Some(match id {
+        "avro-easy" => s::FIXED_FOR_AVRO_EASY,
+        "bornona" => s::FIXED_FOR_BORNONA,
+        "munir-optima" => s::FIXED_FOR_MUNIR,
+        "national-jatiya" => s::FIXED_FOR_NATIONAL,
+        "probhat" => s::FIXED_FOR_PROBHAT,
+        _ => return None,
+    })
 }
 
 fn toggle<'a>(ui: Ui, c: &avro_shared::Config, flag: Flag) -> Element<'a, Message> {
@@ -234,17 +283,27 @@ pub fn layout_choices(app: &App, ui: Ui) -> Element<'_, Message> {
     )]
     .spacing(ui.gap(14.0));
 
+    // Most people need only Avro Phonetic: the fixed keyboards stay behind
+    // one button until asked for (or while one of them is in use).
+    if phonetic_selected && !app.show_fixed {
+        col = col.push(w::secondary(
+            ui,
+            ui.t(s::FIXED_SHOW),
+            Some(Message::ShowFixedLayouts),
+        ));
+        return col.into();
+    }
     col = col.push(w::h2(ui, ui.t(s::FIXED_HEADING)));
     col = col.push(w::muted(ui, ui.t(s::FIXED_EXPLAIN)));
     if app.layouts.is_empty() {
         col = col.push(w::body(ui, ui.t(s::FIXED_NONE)));
     }
     for layout in &app.layouts {
-        // Only who made it: the layout files' own comments are technical
-        // English notes ("UNICODE support", "N/A").
+        // Who it is for, in plain words (the layout files' own comments
+        // are technical English notes).
         let mut lines: Vec<Element<'_, Message>> = Vec::new();
-        if !layout.developer.trim().is_empty() {
-            lines.push(w::muted(ui, ui.fill(s::FIXED_BY, &[layout.developer.trim()])).into());
+        if let Some(note) = layout_note(&layout.id) {
+            lines.push(w::muted(ui, ui.t(note)).into());
         }
         let selected = !phonetic_selected && layout.id == current;
         col = col.push(w::choice(

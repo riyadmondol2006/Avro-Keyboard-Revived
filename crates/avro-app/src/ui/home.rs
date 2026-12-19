@@ -82,6 +82,17 @@ pub fn status_card(app: &App, ui: Ui) -> Element<'_, Message> {
             (!busy && im.status.is_some()).then_some(Message::ImEnable),
         ));
     }
+    if missing {
+        col = col.push(w::giant(
+            ui,
+            Glyph::ArrowRight,
+            ui.t(s::HOME_DOWNLOAD_AGAIN),
+            Some(Message::OpenUrl(format!(
+                "{}/releases/latest",
+                avro_shared::HOMEPAGE
+            ))),
+        ));
+    }
     if let Some(n) = &im.notice {
         col = col.push(n.view(ui));
     }

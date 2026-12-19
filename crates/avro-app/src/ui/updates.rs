@@ -139,7 +139,13 @@ fn release_info<'a>(ui: Ui, release: &Release) -> Element<'a, Message> {
         w::bold(ui.fill(s::UPDATES_AVAILABLE, &[&version]), ui.body() * 1.1).color(ui.c.text)
     ]
     .spacing(ui.gap(8.0));
-    let notes = short_notes(&release.notes, 12);
+    // The release notes are written in English: in the Bangla window the
+    // version number and the release-page link say enough.
+    let notes = if ui.lang == avro_shared::UiLanguage::English {
+        short_notes(&release.notes, 12)
+    } else {
+        String::new()
+    };
     if !notes.is_empty() {
         col = col.push(w::bold(ui.t(s::UPDATES_WHATS_NEW), ui.body()).color(ui.c.text));
         col = col.push(w::muted(ui, notes));

@@ -149,7 +149,33 @@ pub const FIXED_NONE: T = t(
     "এই সংস্করণে এখনো অন্য কোনো কিবোর্ড নেই।",
     "No other keyboards are available in this version yet.",
 );
-pub const FIXED_BY: T = t("তৈরি করেছেন: {0}", "Made by: {0}");
+pub const FIXED_SHOW: T = t(
+    "আগে থেকে প্রভাত, জাতীয় বা অন্য কোনো বাংলা কিবোর্ডে লিখতে জানেন? এখানে চাপুন",
+    "Already know Probhat, National or another Bangla keyboard? Click here",
+);
+pub const FIXED_FOR_AVRO_EASY: T = t("অভ্রর নিজের সহজ কিবোর্ড।", "Avro's own simple keyboard.");
+pub const FIXED_FOR_BORNONA: T = t(
+    "নব্বইয়ের দশকের বর্ণনা কিবোর্ড, যাঁরা আগে এটি শিখেছেন তাঁদের জন্য।",
+    "The 1990s Bornona keyboard, for people who learned it before.",
+);
+pub const FIXED_FOR_MUNIR: T = t(
+    "পুরোনো মুনীর অপটিমা কিবোর্ডের নতুন রূপ।",
+    "The old Munir Optima keyboard, for today's computers.",
+);
+pub const FIXED_FOR_NATIONAL: T = t(
+    "বাংলাদেশ কম্পিউটার কাউন্সিলের সরকারি মান কিবোর্ড।",
+    "The official standard keyboard of the Bangladesh Computer Council.",
+);
+pub const FIXED_FOR_PROBHAT: T = t(
+    "একটি জনপ্রিয় কিবোর্ড, লিনাক্সেও পাওয়া যায়।",
+    "A popular keyboard, also found on Linux.",
+);
+pub const BIJOY_CONFIRM: T = t(
+    "সত্যিই পুরোনো বিজয় (ANSI) লেখা চালু করবেন? SutonnyMJ-এর মতো ফন্ট না থাকলে আপনার লেখা কেউ পড়তে পারবে না।",
+    "Really turn on old Bijoy (ANSI) text? Without a font such as SutonnyMJ nobody can read what you type.",
+);
+pub const BIJOY_YES: T = t("হ্যাঁ, চালু করুন", "Yes, turn it on");
+pub const BIJOY_NO: T = t("না, থাক", "No, leave it off");
 pub const PHONETIC_HELPERS: T = t("অভ্র ফোনেটিকের সুবিধাগুলো", "Avro Phonetic helpers");
 pub const PHONETIC_HELPERS_NOTE: T = t(
     "এগুলো শুধু অভ্র ফোনেটিকে লেখার সময় কাজ করে।",
@@ -254,7 +280,7 @@ pub const OPT_VOWEL_FORMING: T = t(
     "Make full vowels automatically",
 );
 pub const OPT_VOWEL_FORMING_DESC: T = t(
-    "শব্দের শুরুতে বা হসন্তের পরে কার চাপলে পুরো স্বরবর্ণ হবে, যেমন া থেকে আ।",
+    "শব্দের শুরুতে বা হসন্তের পরে কার চাপলে পুরো স্বরবর্ণ হবে, যেমন আ-কার চাপলে আ।",
     "A vowel sign typed at the start of a word or after hasanta becomes the full vowel, for example া becomes আ.",
 );
 pub const OPT_OLD_REPH: T = t("পুরোনো নিয়মে রেফ", "Old-style reph");
@@ -272,7 +298,7 @@ pub const OPT_OLD_STYLE: T = t(
     "Type vowel signs first (old Bijoy style)",
 );
 pub const OPT_OLD_STYLE_DESC: T = t(
-    "ি, ে-র মতো কার ব্যঞ্জনবর্ণের আগে চাপবেন, যেমন বিজয়ে লিখতেন।",
+    "ই-কার, এ-কারের মতো কার ব্যঞ্জনবর্ণের আগে চাপবেন (কি লিখতে আগে ই-কার, পরে ক), যেমন বিজয়ে লিখতেন।",
     "Type vowel signs such as ি and ে before the consonant, as in Bijoy.",
 );
 
@@ -288,8 +314,8 @@ pub const WORDS_FROM_PLACEHOLDER: T = t("যেমন: bd", "For example: bd");
 pub const WORDS_TO_LABEL: T = t("তা হয়ে যাবে", "Change it to");
 pub const WORDS_TO_PLACEHOLDER: T = t("যেমন: bangladesh", "For example: bangladesh");
 pub const WORDS_TO_HINT: T = t(
-    "ইংরেজি অক্ষরে, উচ্চারণ মতো লিখুন।",
-    "Type it with English letters, the way it sounds.",
+    "দ্বিতীয় ঘরেও ইংরেজি অক্ষরে, উচ্চারণ মতো লিখুন। নিচে বাংলা দেখে মিলিয়ে নিন।",
+    "In the second box too, type with English letters, the way it sounds. Check the Bangla shown below it.",
 );
 pub const WORDS_PREVIEW: T = t("বাংলায় হবে:", "In Bangla:");
 pub const WORDS_ADD: T = t("যোগ করুন", "Add");
@@ -495,7 +521,7 @@ pub const HELP_WEBSITE_DESC: T = t(
 pub const CHEAT_VOWELS: T = t("স্বরবর্ণ", "Vowels");
 pub const CHEAT_KARS: T = t("কার (ব্যঞ্জনবর্ণের সাথে)", "Vowel signs (after a consonant)");
 pub const CHEAT_KARS_NOTE: T = t(
-    "ি, ে, ৈ দেখতে ব্যঞ্জনবর্ণের আগে বসলেও আপনি সবসময় পরে লিখবেন: ki লিখলে কি।",
+    "ই-কার, এ-কার, ঐ-কার (কি, কে, কৈ) দেখতে ব্যঞ্জনবর্ণের আগে বসলেও আপনি সবসময় পরে লিখবেন: ki লিখলে কি।",
     "You always type the vowel after the consonant, even when its sign sits before it: ki becomes কি.",
 );
 pub const CHEAT_CONSONANTS: T = t("ব্যঞ্জনবর্ণ", "Consonants");
@@ -553,10 +579,6 @@ pub const WELCOME_PRACTICE_Q: T = t("একবার লিখে দেখু�
 pub const WELCOME_PRACTICE_DESC: T =
     t("নিচের ঘরে এটি লিখুন: {0}", "Type this in the box below: {0}");
 pub const WELCOME_FILL_IN: T = t("আমার হয়ে লিখে দিন", "Fill it in for me");
-pub const WELCOME_UPDATES_NOTE: T = t(
-    "অভ্রের নতুন সংস্করণ এলে তা নিজে থেকেই নিরাপদে বসে যাবে। না চাইলে «সাহায্য» পাতায় এটি বন্ধ করতে পারেন।",
-    "New versions of Avro install by themselves, safely. If you do not want that, you can turn it off on the “Help” page.",
-);
 
 // --- Bangla/English switch key ---------------------------------------------
 pub const SWITCH_KEY_HEADING: T = t(
@@ -589,13 +611,14 @@ pub const HOME_OFF_DESC: T = t(
     "Press the big button below once. Avro does the rest.",
 );
 pub const HOME_MISSING_TITLE: T = t(
-    "অভ্রের কিবোর্ড অংশটি পাওয়া যায়নি",
-    "The keyboard part of Avro is missing",
+    "বাংলা লেখার অংশটি এই কম্পিউটারে বসানো নেই",
+    "The Bangla typing part is not installed on this computer",
 );
 pub const HOME_MISSING_DESC: T = t(
-    "অভ্র আবার ইনস্টল করুন, তারপর এই জানালাটি আবার খুলুন।",
-    "Please install Avro again, then open this window again.",
+    "নিচের বোতাম চেপে অভ্র আবার নামিয়ে ইনস্টল করুন। তারপর এই জানালাটি আবার খুলুন।",
+    "Press the button below to download Avro again and install it. Then open this window again.",
 );
+pub const HOME_DOWNLOAD_AGAIN: T = t("অভ্র আবার নামান", "Download Avro again");
 pub const HOME_UNKNOWN_TITLE: T = t(
     "বাংলা লেখা চালু আছে কিনা বোঝা গেল না",
     "Could not tell whether Bangla typing is on",
@@ -646,10 +669,10 @@ pub const SWITCH_BAR: T = t(
     "Easiest: click this button on the small bar at the bottom right of the screen.",
 );
 pub const SWITCH_BAR_DESC: T = t(
-    "বোতামে সবসময় লেখা থাকে এখন কোন ভাষায় লেখা হচ্ছে। আবার ক্লিক করলে ইংরেজি। দরকার হলে বাংলা কি-বোর্ডও নিজে থেকে চালু হয়।",
+    "বোতামে সবসময় লেখা থাকে এখন কোন ভাষায় লেখা হচ্ছে। আবার ক্লিক করলে ইংরেজি। দরকার হলে বাংলা কিবোর্ডও নিজে থেকে চালু হয়।",
     "The button always shows which language you are typing; click again for English. It turns the Bangla keyboard on by itself if needed.",
 );
-pub const SWITCH_OR_KEYBOARD: T = t("অথবা কি-বোর্ড দিয়ে:", "Or with the keyboard:");
+pub const SWITCH_OR_KEYBOARD: T = t("অথবা কিবোর্ড দিয়ে:", "Or with the keyboard:");
 pub const LESSON_CHOOSE: T = t(
     "শব্দের তালিকা (ঠিক শব্দটিতে ক্লিক করুন):",
     "The word list (click the right word):",

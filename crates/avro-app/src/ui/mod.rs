@@ -289,6 +289,21 @@ pub fn text_size_name(size: TextSize) -> T {
     }
 }
 
+/// Save this window's settings. Values that other programs own (where
+/// the floating bar was dragged, its size, the time of the last update
+/// check) are taken from the file, so this window never writes back an old
+/// copy of them.
+fn save_merged(mut mine: Config) -> Result<(), String> {
+    if Config::modified().is_some() {
+        let disk = Config::load();
+        mine.ui.top_bar_position = disk.ui.top_bar_position;
+        mine.ui.top_bar_compact = disk.ui.top_bar_compact;
+        mine.ui.top_bar_hint_shown = disk.ui.top_bar_hint_shown;
+        mine.updates.last_check = mine.updates.last_check.max(disk.updates.last_check);
+    }
+    mine.save().map_err(|e| e.to_string())
+}
+
 /// Fires when the settings file changes on disk (the floating bar moves or
 /// changes something while this window is open). A plain thread looks at
 /// the file's time every two seconds: the thread-pool executor has no
@@ -632,6 +647,10 @@ pub struct App {
     practice: Practice,
     advanced_open: bool,
     confirm_restore: bool,
+    /// Asking before turning on Bijoy (ANSI) output.
+    confirm_bijoy: bool,
+    /// The fixed keyboards are listed on the typing page.
+    show_fixed: bool,
     typing_restored: bool,
     words: Words,
     update: UpdateState,
@@ -667,6 +686,9 @@ pub enum Message {
     ToggleAdvanced,
     RestoreAsk,
     RestoreCancel,
+    BijoyAsk,
+    BijoyCancel,
+    ShowFixedLayouts,
     RestoreTypingDefaults,
     Saved(Result<(), String>),
 
@@ -756,6 +778,8 @@ impl App {
             practice: Practice::new(),
             advanced_open: false,
             confirm_restore: false,
+            confirm_bijoy: false,
+            show_fixed: false,
             typing_restored: false,
             words: Words::default(),
             update: UpdateState::Idle,
@@ -798,11 +822,7 @@ impl App {
     fn save(&self) -> Task<Message> {
         let config = self.config.clone();
         self.saves_in_flight.set(self.saves_in_flight.get() + 1);
-        Task::perform(
-            self.io
-                .run(move || config.save().map_err(|e| e.to_string())),
-            Message::Saved,
-        )
+        Task::perform(self.io.run(move || save_merged(config)), Message::Saved)
     }
 
     fn save_words(&self) -> Task<Message> {
@@ -907,7 +927,22 @@ impl App {
                     _ => Task::none(),
                 }
             }
+            Message::BijoyAsk => {
+                self.confirm_bijoy = true;
+                Task::none()
+            }
+            Message::BijoyCancel => {
+                self.confirm_bijoy = false;
+                Task::none()
+            }
+            Message::ShowFixedLayouts => {
+                self.show_fixed = true;
+                Task::none()
+            }
             Message::Toggle(flag) => {
+                if matches!(flag, Flag::Bijoy) {
+                    self.confirm_bijoy = false;
+                }
                 let on = !flag.get(&self.config);
                 flag.set(&mut self.config, on);
                 if flag.affects_typing() {
@@ -921,7 +956,7 @@ impl App {
                     self.saves_in_flight.set(self.saves_in_flight.get() + 1);
                     return Task::perform(
                         self.io.run(move || {
-                            config.save().map_err(|e| e.to_string())?;
+                            save_merged(config)?;
                             platform::sync_top_bar(on);
                             Ok(())
                         }),
