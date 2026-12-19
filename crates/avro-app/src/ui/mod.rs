@@ -200,6 +200,7 @@ pub enum Flag {
     ModeBanner,
     TypedLetters,
     TopBar,
+    StartWithWindows,
     AutoUpdate,
 }
 
@@ -225,6 +226,7 @@ macro_rules! flag_field {
             Flag::ModeBanner => $($r)+.ui.show_mode_banner,
             Flag::TypedLetters => $($r)+.ui.show_typed_letters,
             Flag::TopBar => $($r)+.ui.show_top_bar,
+            Flag::StartWithWindows => $($r)+.ui.start_with_windows,
             Flag::AutoUpdate => $($r)+.updates.automatic,
         }
     };
@@ -247,6 +249,7 @@ impl Flag {
                 | Flag::ModeBanner
                 | Flag::TypedLetters
                 | Flag::TopBar
+                | Flag::StartWithWindows
                 | Flag::AutoUpdate
         )
     }
@@ -271,6 +274,7 @@ impl Flag {
             Flag::ModeBanner => (s::OPT_BANNER, s::OPT_BANNER_DESC),
             Flag::TypedLetters => (s::OPT_TYPED_LETTERS, s::OPT_TYPED_LETTERS_DESC),
             Flag::TopBar => (s::OPT_TOP_BAR, s::OPT_TOP_BAR_DESC),
+            Flag::StartWithWindows => (s::OPT_START_WITH_WINDOWS, s::OPT_START_WITH_WINDOWS_DESC),
             Flag::AutoUpdate => (s::OPT_AUTO_UPDATE, s::OPT_AUTO_UPDATE_DESC),
         }
     }
@@ -1641,6 +1645,7 @@ mod tests {
             Flag::OldStyleTyping,
             Flag::HighContrast,
             Flag::TopBar,
+            Flag::StartWithWindows,
             Flag::AutoUpdate,
         ] {
             let before = flag.get(&c);
@@ -1648,7 +1653,7 @@ mod tests {
             assert_eq!(flag.get(&c), !before);
         }
         assert!(c.typing.output_bijoy && c.ui.high_contrast && !c.updates.automatic);
-        assert!(!c.ui.show_top_bar);
+        assert!(!c.ui.show_top_bar && !c.ui.start_with_windows);
     }
 
     #[test]

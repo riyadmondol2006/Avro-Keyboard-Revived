@@ -95,6 +95,8 @@ pub struct UiSettings {
     pub show_top_bar: bool,
     /// Only the বাংলা / English button, without the other buttons.
     pub top_bar_compact: bool,
+    /// Windows: start the floating bar when the user signs in.
+    pub start_with_windows: bool,
     /// Where the user dragged the bar (screen pixels); empty = default
     /// place above the taskbar.
     pub top_bar_position: Option<[i32; 2]>,
@@ -116,6 +118,7 @@ impl Default for UiSettings {
             setup_done: false,
             show_top_bar: true,
             top_bar_compact: false,
+            start_with_windows: true,
             top_bar_position: None,
         }
     }
@@ -287,6 +290,7 @@ mod tests {
         assert!(partial.typing.suggestions);
         // Files from 1.0 (no floating bar settings): the bar is on.
         assert!(partial.ui.show_top_bar);
+        assert!(partial.ui.start_with_windows);
         assert_eq!(partial.ui.top_bar_position, None);
     }
 

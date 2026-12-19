@@ -375,6 +375,14 @@ pub const OPT_TOP_BAR_DESC: T = t(
     "পর্দার নিচে ডান দিকে একটি ছোট বার থাকে। এক ক্লিকেই বাংলা আর ইংরেজি বদলানো যায়, আর সবসময় দেখা যায় এখন কোন ভাষায় লেখা হচ্ছে। টেনে যেকোনো জায়গায় সরানো যায়।",
     "A small bar at the bottom right of the screen. One click switches between Bangla and English, and it always shows which one you are typing. Drag it anywhere.",
 );
+pub const OPT_START_WITH_WINDOWS: T = t(
+    "কম্পিউটার চালু হলেই বারটি দেখান",
+    "Show the bar as soon as the computer starts",
+);
+pub const OPT_START_WITH_WINDOWS_DESC: T = t(
+    "বন্ধ করলে বারটি শুধু এই সেটিংস খুললে দেখা যাবে। বাংলা লেখা তবুও সবসময় চলবে।",
+    "If off, the bar only appears when you open these settings. Bangla typing still works all the time.",
+);
 pub const OPT_TYPED_LETTERS: T = t(
     "পরামর্শের ওপরে আমার লেখা ইংরেজি অক্ষরগুলো দেখান",
     "Show the English letters I typed above the suggestions",

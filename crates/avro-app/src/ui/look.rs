@@ -24,6 +24,9 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
     let mut flags = vec![Flag::HighContrast, Flag::ModeBanner, Flag::TypedLetters];
     if crate::platform::HAS_TOP_BAR {
         flags.insert(0, Flag::TopBar);
+        if c.ui.show_top_bar {
+            flags.insert(1, Flag::StartWithWindows);
+        }
     }
     for flag in flags {
         let (title, desc) = flag.texts();

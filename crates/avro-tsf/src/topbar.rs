@@ -1699,7 +1699,9 @@ unsafe extern "system" fn on_foreground_changed(
 }
 
 /// Run the floating bar until it is closed. Returns the exit code.
-pub fn run() -> i32 {
+/// `at_sign_in`: started by Windows at sign-in (the installer's `Run`
+/// entry), which the user can turn off in the settings.
+pub fn run(at_sign_in: bool) -> i32 {
     unsafe {
         // One bar per sign-in: a second start just shows the first one.
         let mutex: Option<HANDLE> = CreateMutexW(None, false, MUTEX).ok();
@@ -1715,6 +1717,10 @@ pub fn run() -> i32 {
         let watcher = ConfigWatcher::new();
         if !watcher.config().ui.show_top_bar {
             log::info!("the floating bar is turned off");
+            return 0;
+        }
+        if at_sign_in && !watcher.config().ui.start_with_windows {
+            log::info!("not starting with Windows (turned off in the settings)");
             return 0;
         }
 

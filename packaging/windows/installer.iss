@@ -94,8 +94,8 @@ Filename: "{app}\{#AppExe}"; Description: "Open the welcome guide"; Flags: posti
 
 [Registry]
 ; The floating bar starts when anyone signs in (it closes itself at once
-; for people who turned it off).
-Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"" --topbar"; Flags: uninsdeletevalue
+; for people who turned the bar, or starting with Windows, off).
+Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"" --topbar --at-sign-in"; Flags: uninsdeletevalue
 
 [UninstallRun]
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN ""{#TaskName}"""; Flags: runhidden; RunOnceId: "DeleteTask"
