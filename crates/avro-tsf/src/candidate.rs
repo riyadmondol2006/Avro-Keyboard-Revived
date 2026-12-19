@@ -14,7 +14,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::PCWSTR;
 
-use crate::util::wide_z;
+use crate::util::{guard_proc, wide_z};
 
 const CANDIDATE_CLASS: PCWSTR = windows_core::w!("AvroRevivedCandidateWindow");
 const BANNER_CLASS: PCWSTR = windows_core::w!("AvroRevivedModeBanner");
@@ -456,7 +456,7 @@ unsafe extern "system" fn candidate_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    unsafe {
+    guard_proc("candidate window", || unsafe {
         match msg {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_SETCURSOR => {
@@ -493,7 +493,7 @@ unsafe extern "system" fn candidate_proc(
             WM_ERASEBKGND => LRESULT(1),
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
-    }
+    })
 }
 
 fn paint_candidates(hwnd: HWND) {
@@ -649,7 +649,7 @@ unsafe extern "system" fn banner_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    unsafe {
+    guard_proc("mode banner", || unsafe {
         match msg {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_TIMER => {
@@ -676,7 +676,7 @@ unsafe extern "system" fn banner_proc(
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
-    }
+    })
 }
 
 /// Screen rectangle of the caret in the focused window of this thread, if
