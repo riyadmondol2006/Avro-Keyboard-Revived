@@ -65,7 +65,9 @@ jobs:
         shell: pwsh
         run: |
           $dll = "$PWD\target\release\avro_tsf.dll"
-          if (Get-Command dumpbin -ErrorAction SilentlyContinue) { dumpbin /dependents $dll | Select-String "\.dll" }
+          $readobj = "C:\Program Files\LLVM\bin\llvm-readobj.exe"
+          if (Test-Path $readobj) { & $readobj --coff-imports $dll | Select-String "Name: .*\.dll" }
+          try { [System.Runtime.InteropServices.NativeLibrary]::Load($dll) | Out-Null; "LoadLibrary OK" } catch { "LoadLibrary failed: $($_.Exception.Message)" }
           $p = Start-Process regsvr32.exe -ArgumentList '/s', "`"$dll`"" -Wait -PassThru
           "regsvr32 exit code: $($p.ExitCode)"
           reg query "HKLM\SOFTWARE\Classes\CLSID\{68624540-4290-49B7-88B0-4053F4276758}\InprocServer32"
