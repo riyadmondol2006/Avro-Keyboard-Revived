@@ -5,8 +5,10 @@
 //! synchronous edit session:
 //! * the word being typed is a TSF composition (the app shows it in place),
 //! * `commit` text replaces the composition and ends it,
-//! * keys the engine does not consume (Space, Enter, ...) then continue to
-//!   the application — TSF guarantees they arrive *after* the committed text.
+//! * Space after a word is typed together with the word, in the same edit
+//!   session, so it can never land behind letters typed after it,
+//! * other keys the engine does not consume (Enter, Tab, ...) are sent to
+//!   the application again, after the committed text (see [`replay_key`]).
 //!
 //! The Bangla/English mode lives in a TSF *global compartment*, so it is the
 //! same in every application (the old Avro switched per window).
@@ -35,7 +37,7 @@ use crate::edit;
 use crate::guids::{COMPARTMENT_MODE, COMPARTMENT_RELOAD, PRESERVED_TOGGLE};
 use crate::keys;
 use crate::langbar::{ButtonHost, LangBarButton};
-use crate::util::{guard, variant_as_i4, variant_i4, wide};
+use crate::util::{LogLimit, guard, variant_as_i4, variant_i4, warn_limited, wide};
 
 /// Values of [`COMPARTMENT_MODE`]. Empty (never set) means Bangla.
 pub(crate) const MODE_ENGLISH: i32 = 0;
@@ -44,15 +46,21 @@ pub(crate) const MODE_BANGLA: i32 = 1;
 /// Marks key presses we re-send ourselves ("AVRO").
 const REPLAY_MAGIC: usize = 0x4156_524F;
 
+thread_local! {
+    static REPLAY_FAILURES: LogLimit = const { LogLimit::new() };
+    static EDIT_FAILURES: LogLimit = const { LogLimit::new() };
+}
+
 /// Was the key being processed re-sent by us?
 fn is_replayed_key() -> bool {
     unsafe { GetMessageExtraInfo().0 as usize == REPLAY_MAGIC }
 }
 
 /// TSF has already taken a key we claimed out of the application's queue.
-/// When the engine did not use it (Space or Enter ending a word, an
-/// unmapped key, a shortcut), send it again: it arrives *after* the text
-/// we just committed, exactly as the user typed it.
+/// When the engine did not use it (Enter or Tab ending a word, an unmapped
+/// key, a shortcut), send it again: it arrives *after* the text we just
+/// committed. It is queued behind keys already typed, so keys that just
+/// type a character (Space) are inserted as text instead.
 fn replay_key(wparam: WPARAM, lparam: LPARAM) {
     let scan = ((lparam.0 >> 16) & 0xff) as u16;
     let extended = (lparam.0 >> 24) & 1 == 1;
@@ -72,8 +80,15 @@ fn replay_key(wparam: WPARAM, lparam: LPARAM) {
             },
         },
     };
-    unsafe {
-        SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+    // Fails where Windows blocks simulated input (a program running as
+    // administrator, some sandboxed apps): the key is then lost.
+    let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+    if sent != 1 {
+        let e = windows_core::Error::from_thread();
+        warn_limited(
+            &REPLAY_FAILURES,
+            format_args!("could not send key {:#x} again: {e}", wparam.0),
+        );
     }
 }
 
@@ -397,8 +412,16 @@ impl TextService_Impl {
             let sink: ITfCompositionSink = me.to_interface();
             me.edit(ec, &ctx, &sink, commit, &preedit)
         });
-        if let Err(e) = r {
-            log::warn!("RequestEditSession failed: {e}");
+        match r {
+            Ok(hr) if hr.is_err() => warn_limited(
+                &EDIT_FAILURES,
+                format_args!("edit session failed: {}", windows_core::Error::from(hr)),
+            ),
+            Err(e) => warn_limited(
+                &EDIT_FAILURES,
+                format_args!("RequestEditSession failed: {e}"),
+            ),
+            Ok(_) => {}
         }
         self.update_candidates();
     }
@@ -855,7 +878,16 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                     .borrow_mut()
                     .set_memory(userdata::load_choices());
             }
-            let result = self.engine.borrow_mut().process_key(&key);
+            let mut result = self.engine.borrow_mut().process_key(&key);
+            if !result.handled && key.code == KeyCode::Space && !key.mods.has_shortcut_modifier() {
+                // Space ending a word: type it with the word. Sent again as
+                // a key, it would arrive after letters typed meanwhile
+                // ("ami tumi" typed fast became "আমিতু মি").
+                let mut text = result.commit.take().unwrap_or_default();
+                text.push(' ');
+                result.commit = Some(text);
+                result.handled = true;
+            }
             self.apply(&ctx, result.commit, true);
             self.save_choices(false);
             if result.handled {

@@ -59,14 +59,31 @@ mod win {
         }
     }
 
+    fn vk_for(c: char) -> Option<VIRTUAL_KEY> {
+        match c {
+            'a'..='z' => Some(VIRTUAL_KEY(c.to_ascii_uppercase() as u16)),
+            ' ' => Some(VK_SPACE),
+            _ => None,
+        }
+    }
+
     fn type_ascii(s: &str) {
-        for c in s.chars() {
-            let vk = match c {
-                'a'..='z' => VIRTUAL_KEY(c.to_ascii_uppercase() as u16),
-                ' ' => VK_SPACE,
-                _ => continue,
-            };
+        for vk in s.chars().filter_map(vk_for) {
             press(vk);
+        }
+    }
+
+    /// Every key down and up of `s` in one go, with no pause in between: a
+    /// fast typist whose keys queue up while the program is still busy.
+    fn type_fast(s: &str) {
+        let inputs: Vec<INPUT> = s
+            .chars()
+            .filter_map(vk_for)
+            .flat_map(|vk| [key(vk, false), key(vk, true)])
+            .collect();
+        let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent as usize != inputs.len() {
+            println!("SendInput sent {sent} of {} key events", inputs.len());
         }
     }
 
@@ -191,11 +208,24 @@ mod win {
         let last = read_text(edit);
         println!("after F12 + 'tumi<Enter>ki ' -> {last:?}");
 
+        // Fast typing: the Space after each word must stay between the
+        // words, not land after the next word's first letters.
+        press(VK_RETURN);
+        sleep(Duration::from_millis(300));
+        type_fast("ami tumi ki ");
+        sleep(Duration::from_millis(1500));
+        let fast = read_text(edit);
+        println!("after <Enter> + 'ami tumi ki ' typed fast -> {fast:?}");
+        let fast_line = fast
+            .strip_prefix(last.as_str())
+            .map(|t| t.trim_start_matches(['\r', '\n']));
+
         let _ = child.kill();
         let ok = bangla == "আমি বাংলা "
             && all == "আমি বাংলা ok "
             && last.starts_with("আমি বাংলা ok তুমি")
-            && (last.ends_with("\r\nকি ") || last.ends_with("\nকি ") || last.ends_with("\rকি "));
+            && (last.ends_with("\r\nকি ") || last.ends_with("\nকি ") || last.ends_with("\rকি "))
+            && fast_line == Some("আমি তুমি কি ");
         println!("{}", if ok { "E2E PASSED" } else { "E2E FAILED" });
         if ok { 0 } else { 1 }
     }
