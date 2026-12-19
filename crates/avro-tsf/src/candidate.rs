@@ -21,7 +21,7 @@ const BANNER_CLASS: PCWSTR = windows_core::w!("AvroRevivedModeBanner");
 const BANNER_TIMER: usize = 1;
 
 /// Colours and sizes, from the user's settings.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Style {
     /// Point size of suggestion text.
     pub points: f32,
@@ -412,7 +412,7 @@ impl CandidateWindow {
             st.roman = roman.to_string();
             st.items = items.to_vec();
             st.selected = selected.min(items.len() - 1);
-            st.style = style.clone();
+            st.style = *style;
             st.rows_top = rows_top;
             st.row_h = row_h;
         });

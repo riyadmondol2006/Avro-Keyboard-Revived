@@ -45,6 +45,28 @@ use crate::keys;
 use crate::langbar::{ButtonHost, LangBarButton};
 use crate::util::{LogLimit, guard, variant_as_i4, variant_i4, warn_limited, wide};
 
+/// The settings needed while typing, copied out of the config file when it
+/// changes, so a key press never copies the whole configuration.
+#[derive(Debug, Clone, Copy, Default)]
+struct UiPrefs {
+    style: Style,
+    show_mode_banner: bool,
+}
+
+impl UiPrefs {
+    fn new(c: &Config) -> Self {
+        Self {
+            style: Style {
+                points: c.ui.text_size.candidate_points(),
+                high_contrast: c.ui.high_contrast,
+                show_typed_letters: c.ui.show_typed_letters,
+                bangla_ui: c.ui.language == UiLanguage::Bangla,
+            },
+            show_mode_banner: c.ui.show_mode_banner,
+        }
+    }
+}
+
 /// Values of [`COMPARTMENT_MODE`]. Empty (never set) means Bangla.
 pub(crate) const MODE_ENGLISH: i32 = 0;
 pub(crate) const MODE_BANGLA: i32 = 1;
@@ -122,6 +144,7 @@ pub struct TextService {
     composition_context: RefCell<Option<ITfContext>>,
     engine: RefCell<Engine>,
     config: RefCell<Option<ConfigWatcher>>,
+    ui: Cell<UiPrefs>,
     last_poll: Cell<Option<Instant>>,
     last_save: Cell<Option<Instant>>,
     candidates: RefCell<Option<CandidateWindow>>,
@@ -153,6 +176,7 @@ impl TextService {
             composition_context: RefCell::new(None),
             engine: RefCell::new(Engine::default()),
             config: RefCell::new(None),
+            ui: Cell::new(UiPrefs::new(&Config::default())),
             last_poll: Cell::new(None),
             last_save: Cell::new(None),
             candidates: RefCell::new(None),
@@ -166,22 +190,8 @@ impl TextService {
         }
     }
 
-    fn cfg(&self) -> Config {
-        self.config
-            .borrow()
-            .as_ref()
-            .map(|w| w.config().clone())
-            .unwrap_or_default()
-    }
-
     fn style(&self) -> Style {
-        let c = self.cfg();
-        Style {
-            points: c.ui.text_size.candidate_points(),
-            high_contrast: c.ui.high_contrast,
-            show_typed_letters: c.ui.show_typed_letters,
-            bangla_ui: c.ui.language == UiLanguage::Bangla,
-        }
+        self.ui.get().style
     }
 
     /// May we compose in this text field? Not where the application turned
@@ -254,18 +264,13 @@ impl TextService_Impl {
             return;
         }
         self.last_poll.set(Some(Instant::now()));
-        let old_typing = self
-            .config
-            .borrow()
-            .as_ref()
-            .map(|w| w.config().typing.clone());
-        let changed = {
+        let (changed, first) = {
             let mut w = self.config.borrow_mut();
             match w.as_mut() {
-                Some(w) => w.poll(),
+                Some(w) => (w.poll(), false),
                 None => {
                     *w = Some(ConfigWatcher::new());
-                    true
+                    (true, true)
                 }
             }
         };
@@ -275,7 +280,29 @@ impl TextService_Impl {
             .as_mut()
             .map(|w| w.poll_user_data())
             .unwrap_or_default();
-        if ud.words {
+        // The typing settings, if they changed. Moving the floating bar
+        // and other look settings change the file too: that must neither
+        // interrupt the word being typed nor reload the word lists in
+        // every program.
+        let typing = if changed {
+            let w = self.config.borrow();
+            w.as_ref()
+                .map(|w| &w.config().typing)
+                .filter(|t| first || *t != self.engine.borrow().settings())
+                .cloned()
+        } else {
+            None
+        };
+        if let Some(typing) = typing {
+            if self.engine.borrow().is_composing() {
+                self.finish_composition();
+            }
+            let mut e = self.engine.borrow_mut();
+            let mode = e.mode();
+            e.set_settings(typing);
+            e.set_autocorrect(userdata::autocorrect());
+            let _ = e.set_mode(mode);
+        } else if ud.words {
             self.engine
                 .borrow_mut()
                 .set_autocorrect(userdata::autocorrect());
@@ -284,21 +311,19 @@ impl TextService_Impl {
             userdata::refresh_choices(self.engine.borrow_mut().memory_mut());
         }
         if changed {
-            let cfg = self.cfg();
-            // Moving the floating bar etc. must not interrupt the word
-            // being typed; only a change of typing settings does.
-            if old_typing.as_ref() != Some(&cfg.typing) && self.engine.borrow().is_composing() {
-                self.finish_composition();
+            let Some((prefs, shortcut)) = self.config.borrow().as_ref().map(|w| {
+                (
+                    UiPrefs::new(w.config()),
+                    w.config().ui.toggle_shortcut.clone(),
+                )
+            }) else {
+                return;
+            };
+            let old = self.ui.replace(prefs);
+            self.update_preserved_key(&shortcut);
+            if old.style.bangla_ui != prefs.style.bangla_ui {
+                self.refresh_langbar();
             }
-            {
-                let mut e = self.engine.borrow_mut();
-                let mode = e.mode();
-                e.set_settings(cfg.typing.clone());
-                e.set_autocorrect(userdata::autocorrect());
-                let _ = e.set_mode(mode);
-            }
-            self.update_preserved_key(&cfg.ui.toggle_shortcut);
-            self.refresh_langbar();
         }
     }
 
@@ -367,7 +392,7 @@ impl TextService_Impl {
 
     fn refresh_langbar(&self) {
         let bangla = self.engine.borrow().mode() == InputMode::Bangla;
-        let ui_bn = self.cfg().ui.language == UiLanguage::Bangla;
+        let ui_bn = self.ui.get().style.bangla_ui;
         let lb = self.langbar.borrow().clone();
         if let Some(lb) = lb {
             lb.set_state(bangla, ui_bn);
@@ -498,10 +523,10 @@ impl TextService_Impl {
     }
 
     fn show_mode_banner(&self) {
-        let cfg = self.cfg();
+        let ui = self.ui.get();
         // Only the program being typed in shows it, not every program at
         // once.
-        if !cfg.ui.show_mode_banner || !self.has_focus() {
+        if !ui.show_mode_banner || !self.has_focus() {
             return;
         }
         let bangla = self.engine.borrow().mode() == InputMode::Bangla;
@@ -511,7 +536,7 @@ impl TextService_Impl {
             *self.banner.borrow_mut() = Banner::new();
         }
         if let Some(b) = self.banner.borrow().as_ref() {
-            b.show(text, anchor, cfg.ui.high_contrast);
+            b.show(text, anchor, ui.style.high_contrast);
         }
     }
 
@@ -947,15 +972,13 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 self.check_password_field(top);
             }
 
-            let cfg = self.cfg();
-
             // Taskbar input-mode button.
             unsafe {
                 let bangla = self.engine.borrow().mode() == InputMode::Bangla;
                 let button = ComObject::new(LangBarButton::new(
                     Rc::new(ServiceHost(self.obj())),
                     bangla,
-                    cfg.ui.language == UiLanguage::Bangla,
+                    self.ui.get().style.bangla_ui,
                 ));
                 if let Ok(mgr) = tm.cast::<ITfLangBarItemMgr>() {
                     let item: ITfLangBarItemButton = button.to_interface();
