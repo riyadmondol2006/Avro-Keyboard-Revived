@@ -311,6 +311,7 @@ name = "avro-shared"
 version = "1.1.0"
 dependencies = [
  "avro-core",
+ "libc",
  "log",
  "serde",
  "toml 0.9.12+spec-1.1.0",

@@ -74,6 +74,8 @@ impl ChoiceMemory {
     /// header, then `english bangla` per line).
     pub fn parse(text: &str) -> Self {
         let mut map = HashMap::new();
+        // The original saved this file as UTF-8 *with* a byte order mark.
+        let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
         for line in text.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with("//") {
@@ -201,7 +203,7 @@ impl Suggester {
                 } else {
                     &plain
                 };
-                find_escaped(items, &escape_special(want)).unwrap_or(0)
+                find_item(items, want).unwrap_or(0)
             } else {
                 0
             }
@@ -215,7 +217,10 @@ impl Suggester {
         let (start, mid, end) = cut_text(english);
         let mid_len = mid.chars().count();
         if mid_len == 0 || mid_len > MAX_ENGLISH_LEN {
-            return Suggestions { items, selected: 0 };
+            // Item 0 is the autocorrected word: picking it here would
+            // autocorrect even with autocorrect turned off.
+            let selected = select_auto(&items);
+            return Suggestions { items, selected };
         }
 
         let mut words = match self.cache.get(&mid_len) {
@@ -252,24 +257,25 @@ impl Suggester {
             items.push(english.to_string());
         }
 
-        let selected =
-            if let Some(remembered) = memory.get(&mid).filter(|_| settings.remember_choices) {
-                find_escaped(&items, &escape_special(remembered)).unwrap_or(0)
-            } else if !words.is_empty() {
-                if mid_len == 1 {
-                    0
-                } else if with_ac != plain && settings.autocorrect {
-                    find_escaped(&items, &escape_special(&with_ac)).unwrap_or(0)
-                } else if settings.prefer_dictionary_word {
-                    dictionary_first
-                        .and_then(|d| find_escaped(&items, &escape_special(&d)))
-                        .unwrap_or(0)
-                } else {
-                    find_escaped(&items, &escape_special(&plain)).unwrap_or(0)
-                }
-            } else {
-                0
-            };
+        let remembered = memory
+            .get(&mid)
+            .filter(|_| settings.remember_choices)
+            .and_then(|r| find_item(&items, r));
+        let selected = if let Some(i) = remembered {
+            i
+        } else if words.is_empty() || mid_len == 1 {
+            // The original selects the first item here, which is the
+            // autocorrected word; honour the autocorrect switch instead.
+            select_auto(&items)
+        } else if with_ac != plain && settings.autocorrect {
+            find_item(&items, &with_ac).unwrap_or(0)
+        } else if settings.prefer_dictionary_word {
+            dictionary_first
+                .and_then(|d| find_item(&items, &d))
+                .unwrap_or(0)
+        } else {
+            find_item(&items, &plain).unwrap_or(0)
+        };
         Suggestions { items, selected }
     }
 
@@ -321,6 +327,16 @@ impl Suggester {
 
 fn find_escaped(items: &[String], wanted: &str) -> Option<usize> {
     items.iter().position(|i| escape_special(i) == wanted)
+}
+
+/// `want` itself, else an item that differs only in punctuation. Exact
+/// first: emoticons like `>.<` are all punctuation and would otherwise
+/// match the first item.
+fn find_item(items: &[String], want: &str) -> Option<usize> {
+    items
+        .iter()
+        .position(|i| i == want)
+        .or_else(|| find_escaped(items, &escape_special(want)))
 }
 
 /// র + ZWNJ + ্ + য  ->  র + ZWJ + ্ + য  (র‍্য renders correctly).
@@ -387,6 +403,81 @@ mod tests {
         s.reset();
         let again = s.suggest("kemon", &settings, &ac, &mem);
         assert_eq!(again.items[again.selected], other);
+    }
+
+    #[test]
+    fn autocorrect_off_is_off() {
+        // `abhishek` has no dictionary match, which used to fall back to
+        // item 0: the autocorrected অভিষেক.
+        let settings = EngineSettings {
+            autocorrect: false,
+            ..Default::default()
+        };
+        let ac = AutoCorrect::builtin();
+        let mem = ChoiceMemory::default();
+        let mut s = Suggester::new();
+        let plain = phonetic::convert("abhishek", None, Default::default());
+        let r = s.suggest("abhishek", &settings, &ac, &mem);
+        assert_ne!(plain, "অভিষেক");
+        assert_eq!(r.items[r.selected], plain);
+        // Too long for the dictionary search.
+        let long = "abhishek".repeat(7);
+        s.reset();
+        let r = s.suggest(&long, &settings, &ac, &mem);
+        assert_eq!(
+            r.items[r.selected],
+            phonetic::convert(&long, None, Default::default())
+        );
+        // With autocorrect on, the autocorrected word is still the default.
+        let on = EngineSettings::default();
+        s.reset();
+        let r = s.suggest("abhishek", &on, &ac, &mem);
+        assert_eq!(r.items[r.selected], "অভিষেক");
+    }
+
+    #[test]
+    fn autocorrect_off_never_autocorrects() {
+        // Built-in entries: with autocorrect off the default must never be
+        // the autocorrected form.
+        let settings = EngineSettings {
+            autocorrect: false,
+            ..Default::default()
+        };
+        let ac = AutoCorrect::builtin();
+        let mem = ChoiceMemory::default();
+        let mut s = Suggester::new();
+        let mut bad = Vec::new();
+        // Every 8th entry keeps debug test runs fast; all of them pass.
+        for (from, _) in crate::autocorrect::parse(crate::autocorrect::BUILTIN)
+            .into_iter()
+            .step_by(8)
+        {
+            let with_ac = phonetic::convert(&from, Some(&ac), Default::default());
+            let plain = phonetic::convert(&from, None, Default::default());
+            if with_ac == plain {
+                continue;
+            }
+            s.reset();
+            let r = s.suggest(&from, &settings, &ac, &mem);
+            if r.items[r.selected] == with_ac {
+                bad.push(from);
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "{} still autocorrect: {:?}",
+            bad.len(),
+            &bad[..bad.len().min(10)]
+        );
+    }
+
+    #[test]
+    fn memory_parses_original_file_with_bom() {
+        let m = ChoiceMemory::parse(
+            "\u{FEFF}// Avro Phonetic Candidate Selection Options (Do not remove this line)\r\nkemon কেমোন\r\n",
+        );
+        assert_eq!(m.len(), 1);
+        assert_eq!(m.get("kemon"), Some("কেমোন"));
     }
 
     #[test]

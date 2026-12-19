@@ -33,6 +33,9 @@ ic.set_capabilities(IBus.Capabilite.PREEDIT_TEXT | IBus.Capabilite.FOCUS
                     | IBus.Capabilite.LOOKUP_TABLE | IBus.Capabilite.AUXILIARY_TEXT)
 ic.connect('commit-text', lambda _ic, t: events.append(('commit', t.get_text())))
 ic.connect('update-preedit-text', lambda _ic, t, c, v: events.append(('preedit', t.get_text())))
+tables = []
+ic.connect('update-lookup-table',
+           lambda _ic, t, v: tables.append([t.get_candidate(i).get_text() for i in range(t.get_number_of_candidates())]))
 ic.focus_in()
 assert bus.set_global_engine('avro-keyboard-revived'), "cannot select the engine"
 pump(1500)
@@ -86,6 +89,88 @@ check('ctrl+c commits first and passes through',
 typ('ami.')
 key(IBus.KEY_space)
 check('dari', commits(), ['আমি। '])
+
+cfg_path = os.path.join(os.environ['AVRO_REVIVED_CONFIG_DIR'], 'config.toml')
+
+
+def edit_config(old, new):
+    """Change one line of config.toml, like the settings app would."""
+    with open(cfg_path) as f:
+        text = f.read()
+    assert old in text, (old, text)
+    with open(cfg_path, 'w') as f:
+        f.write(text.replace(old, new))
+
+
+# The settings app saves a bigger text size while the engine runs; then the
+# user turns suggestions off in the IBus menu.
+with open(cfg_path, 'w') as f:
+    f.write('[ui]\ntext_size = "huge"\n')
+ic.property_activate('suggestions', IBus.PropState.UNCHECKED)
+pump(300)
+with open(cfg_path) as f:
+    text = f.read()
+check('menu toggle keeps settings saved meanwhile',
+      ('text_size = "huge"' in text, 'suggestions = false' in text), (True, True))
+ic.property_activate('suggestions', IBus.PropState.CHECKED)
+pump(300)
+
+# Number pad and Backspace (phonetic).
+key(IBus.KEY_KP_1)
+key(IBus.KEY_KP_Decimal)
+key(IBus.KEY_BackSpace)
+key(IBus.KEY_space)
+check('number pad 1 . Backspace', commits(), ['১ '])
+
+# Fixed layout: keys the layout does not map end the word and are typed.
+ic.property_activate('layout:probhat', IBus.PropState.CHECKED)
+pump(300)
+edit_config('numpad_bangla = true', 'numpad_bangla = false')
+ic.focus_out()
+ic.focus_in()
+pump(300)
+commits()
+typ('k')
+check('Probhat: number pad 5 after a word', (key(IBus.KEY_KP_5), commits()), (True, ['ক5']))
+typ('k')
+check('Probhat: number pad + after a word', (key(IBus.KEY_KP_Add), commits()), (True, ['ক+']))
+
+# Right Alt pressed here but released in another window.
+ic.process_key_event(IBus.KEY_ISO_Level3_Shift, 0, 0)
+pump()
+ic.focus_out()
+ic.focus_in()
+pump(300)
+commits()
+check('Right Alt released elsewhere does not stick', (key(IBus.unicode_to_keyval('k')), key(IBus.KEY_space), commits()),
+      (True, True, ['ক ']))
+ic.property_activate('layout:avro-phonetic', IBus.PropState.CHECKED)
+pump(300)
+
+# Password fields get the keys unchanged.
+ic.set_content_type(IBus.InputPurpose.PASSWORD, 0)
+pump()
+check('password field: keys pass through', ([key(IBus.unicode_to_keyval(c)) for c in 'ami'], commits()),
+      ([False, False, False], []))
+ic.set_content_type(IBus.InputPurpose.FREE_FORM, 0)
+pump()
+typ('ami')
+check('normal field again', (key(IBus.KEY_space), commits()), (True, ['আমি ']))
+
+# Today's date as suggestions for "tarikh".
+today = time.localtime()
+bn_digits = str.maketrans('0123456789', '০১২৩৪৫৬৭৮৯')
+months = ['জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই', 'আগস্ট', 'সেপ্টেম্বর',
+          'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর']
+want_date = f'{today.tm_mday} {months[today.tm_mon - 1]} {today.tm_year}'.translate(bn_digits)
+want_date = want_date.replace('\u09af\u09bc', '\u09df')
+tables.clear()
+typ('tarikh')
+last = tables[-1] if tables else []
+check('tarikh suggests today', (last[:1], last[-2:-1], last[-1:][0].endswith('বঙ্গাব্দ') if last else None),
+      (['তারিখ'], [want_date], True))
+key(IBus.KEY_space)
+commits()
 
 if os.environ.get('AVRO_MEASURE'):
     for pid in os.listdir('/proc'):
