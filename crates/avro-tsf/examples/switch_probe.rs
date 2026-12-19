@@ -136,6 +136,34 @@ mod win {
         }
     }
 
+    fn alt_shift() {
+        let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) } as u16,
+                    dwFlags: if up {
+                        KEYEVENTF_KEYUP
+                    } else {
+                        KEYBD_EVENT_FLAGS(0)
+                    },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let keys = [
+            key(VK_LMENU, false),
+            key(VK_LSHIFT, false),
+            key(VK_LSHIFT, true),
+            key(VK_LMENU, true),
+        ];
+        unsafe {
+            SendInput(&keys, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+
     fn try_method(name: &str, method: impl Fn(HWND) -> String) {
         let Some((mut child, main)) = notepad() else {
             println!("{name}: notepad did not start");
@@ -201,6 +229,19 @@ mod win {
             try_method(&format!("[{tag}] post 04090445"), |h| {
                 post(h, 0, 0x0409_0445);
                 String::new()
+            });
+            try_method(&format!("[{tag}] left Alt+Shift"), |h| {
+                let mut seen = Vec::new();
+                for _ in 0..6 {
+                    alt_shift();
+                    sleep(Duration::from_millis(600));
+                    let k = hkl_of(h);
+                    seen.push(format!("{k:08x}"));
+                    if k == 0x0409_0845 {
+                        break;
+                    }
+                }
+                seen.join(",")
             });
             try_method(&format!("[{tag}] post 'next language'"), |h| {
                 let mut seen = Vec::new();

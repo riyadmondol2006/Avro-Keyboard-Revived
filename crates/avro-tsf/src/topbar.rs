@@ -289,10 +289,93 @@ fn foreground_keyboard(bar: HWND) -> Option<u32> {
 /// underneath (`04090845`, `04090445`); Windows' own Bangla layouts
 /// (INSCRIPT `04450445`) are not Avro. Windows 7 has one keyboard per
 /// language, so there the language decides.
+///
+/// A Bangla language with the US layout is only Avro if the Avro keyboard
+/// is turned on for that language: Windows can list "Bangla (India)" with
+/// a plain US layout too (seen on CI), and that types English.
 fn is_avro_hkl(hkl: u32) -> bool {
     let (language, layout) = (hkl & 0xffff, hkl >> 16);
-    matches!(language as u16, LANGID_BN_BD | LANGID_BN_IN)
-        && (layout == 0x0409 || register::is_windows7_or_older())
+    let languages = avro_languages(false);
+    let on = match language as u16 {
+        LANGID_BN_BD => languages & 1 != 0,
+        LANGID_BN_IN => languages & 2 != 0,
+        _ => false,
+    };
+    on && (layout == 0x0409 || register::is_windows7_or_older())
+}
+
+thread_local! {
+    static AVRO_LANGUAGES: Cell<Option<(std::time::Instant, u32)>> = const { Cell::new(None) };
+}
+
+/// The languages the Avro keyboard is turned on for (bit 0: Bangladesh,
+/// bit 1: India). Asked again at most every half minute (`refresh` now).
+fn avro_languages(refresh: bool) -> u32 {
+    AVRO_LANGUAGES.with(|c| {
+        if !refresh
+            && let Some((t, v)) = c.get()
+            && t.elapsed() < std::time::Duration::from_secs(30)
+        {
+            return v;
+        }
+        let v = unsafe {
+            CoCreateInstance::<_, ITfInputProcessorProfiles>(
+                &CLSID_TF_InputProcessorProfiles,
+                None,
+                CLSCTX_INPROC_SERVER,
+            )
+            .map(|profiles| {
+                PROFILES
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (lang, profile))| {
+                        profiles
+                            .IsEnabledLanguageProfile(&CLSID_TEXT_SERVICE, *lang, profile)
+                            .is_ok_and(|b| b.as_bool())
+                    })
+                    .fold(0, |bits, (i, _)| bits | 1 << i)
+            })
+            .unwrap_or(0)
+        };
+        c.set(Some((std::time::Instant::now(), v)));
+        v
+    })
+}
+
+/// Press the system's "next input language" keys (left Alt + Shift), the
+/// last resort when a window ignores the requests: it is what people do
+/// themselves, so Windows always honours it.
+fn press_language_hotkey() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+        MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_LMENU, VK_LSHIFT,
+    };
+    let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) } as u16,
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let keys = [
+        key(VK_LMENU, false),
+        key(VK_LSHIFT, false),
+        key(VK_LSHIFT, true),
+        key(VK_LMENU, true),
+    ];
+    log::info!("pressing left Alt + Shift");
+    unsafe {
+        SendInput(&keys, std::mem::size_of::<INPUT>() as i32);
+    }
 }
 
 /// Make sure the Avro keyboard is in the user's keyboards (adding it if
@@ -304,6 +387,7 @@ fn prepare_avro_keyboard() -> Vec<HKL> {
             log::warn!("could not add the keyboard: {e}");
         }
     }
+    avro_languages(true);
     avro_keyboard_entries()
 }
 
@@ -501,6 +585,8 @@ struct Bar {
     /// The Avro keyboard entries still to try if the window did not take
     /// the one asked for.
     pending_keyboards: Vec<HKL>,
+    /// Then: how many more times to press the language keys.
+    hotkey_presses: u32,
     ticks: u32,
     /// The program file and its time when the bar started: a newer file
     /// means an automatic update replaced it.
@@ -1238,9 +1324,12 @@ fn set_bangla(hwnd: HWND, bangla: bool) {
             return;
         }
         request_keyboard(fg, entries.remove(0));
+        // Enough presses to go once round every language in the list.
+        let presses = unsafe { GetKeyboardLayoutList(None) }.clamp(1, 6) as u32;
         with_bar(|b| {
             b.pending_activation = fg;
             b.pending_keyboards = entries;
+            b.hotkey_presses = presses;
         });
         unsafe {
             SetTimer(Some(hwnd), TIMER_ACTIVATION, 800, None);
@@ -1262,7 +1351,8 @@ fn set_bangla(hwnd: HWND, bangla: bool) {
 }
 
 /// Has the keyboard switch reached the window? If not, ask for the next
-/// Avro keyboard entry.
+/// Avro keyboard entry; when the window ignores them all, press the
+/// language keys until the Avro keyboard is on.
 fn check_activation(hwnd: HWND) {
     unsafe {
         let _ = KillTimer(Some(hwnd), TIMER_ACTIVATION);
@@ -1274,30 +1364,60 @@ fn check_activation(hwnd: HWND) {
         return;
     }
     let hkl = window_hkl(fg);
+    enum Next {
+        Done,
+        Ask(HKL),
+        Press,
+        GiveUp,
+    }
     let next = if is_avro_hkl(hkl) {
         log::info!("the Avro keyboard is on ({hkl:08x})");
-        None
+        Next::Done
     } else {
-        with_bar(|b| (!b.pending_keyboards.is_empty()).then(|| b.pending_keyboards.remove(0)))
-            .flatten()
+        with_bar(|b| {
+            if !b.pending_keyboards.is_empty() {
+                Next::Ask(b.pending_keyboards.remove(0))
+            } else if b.hotkey_presses > 0 {
+                b.hotkey_presses -= 1;
+                Next::Press
+            } else {
+                Next::GiveUp
+            }
+        })
+        .unwrap_or(Next::GiveUp)
     };
-    match next {
-        Some(entry) => {
+    let again = match next {
+        Next::Ask(entry) => {
             log::info!("the window's keyboard is still {hkl:08x}");
             request_keyboard(fg, entry);
-            unsafe {
-                SetTimer(Some(hwnd), TIMER_ACTIVATION, 800, None);
+            true
+        }
+        Next::Press => {
+            log::info!("the window's keyboard is still {hkl:08x}");
+            // Only into the window the user is typing in.
+            if unsafe { GetForegroundWindow() } == fg {
+                press_language_hotkey();
+                true
+            } else {
+                false
             }
         }
-        None => {
-            if !is_avro_hkl(hkl) {
-                log::warn!("the window did not switch to the Avro keyboard ({hkl:08x})");
-            }
-            with_bar(|b| {
-                b.pending_activation = HWND::default();
-                b.pending_keyboards.clear();
-            });
+        Next::GiveUp => {
+            log::warn!("the window did not switch to the Avro keyboard ({hkl:08x})");
+            false
         }
+        Next::Done => false,
+    };
+    if again {
+        unsafe {
+            SetTimer(Some(hwnd), TIMER_ACTIVATION, 700, None);
+        }
+    } else {
+        with_bar(|b| {
+            b.pending_activation = HWND::default();
+            b.pending_keyboards.clear();
+            b.hotkey_presses = 0;
+        });
     }
     refresh(hwnd, false);
 }
@@ -2219,6 +2339,7 @@ pub fn run(at_sign_in: bool) -> i32 {
                 hidden_for_fullscreen: false,
                 pending_activation: HWND::default(),
                 pending_keyboards: Vec::new(),
+                hotkey_presses: 0,
                 ticks: 0,
                 exe: exe_stamp(),
                 icon: None,
