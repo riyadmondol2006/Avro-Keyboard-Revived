@@ -27,7 +27,9 @@ fn main() {
     // Write next to the original so relative icon paths still resolve.
     let generated = manifest_dir.join("resources/avro_tsf.generated.rc");
     std::fs::write(&generated, rc).unwrap();
-    embed_resource::compile(&generated, embed_resource::NONE)
+    // Only into the DLL: the settings app links this crate too and has its
+    // own icon and version resources.
+    embed_resource::compile_for_cdylib(&generated, embed_resource::NONE)
         .manifest_optional()
         .unwrap();
 }
