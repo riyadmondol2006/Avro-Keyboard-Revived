@@ -92,9 +92,13 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN ""{#TaskName} at sta
 Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\tsf\{#Version}\avro_tsf_x64.dll"""; Flags: runhidden; RunOnceId: "UnregX64"
 Filename: "{syswow64}\regsvr32.exe"; Parameters: "/u /s ""{app}\tsf\{#Version}\avro_tsf_x86.dll"""; Flags: runhidden 32bit; RunOnceId: "UnregX86"
 
+[InstallDelete]
+Type: files; Name: "{app}\AvroKeyboardRevived.exe.old"
+
 [UninstallDelete]
+Type: files; Name: "{app}\AvroKeyboardRevived.exe.old"
 Type: filesandordirs; Name: "{app}\tsf"
-Type: filesandordirs; Name: "{commonappdata}\{#AppName}\updates"
+Type: filesandordirs; Name: "{app}\updates"
 
 [Code]
 function IsUpdate(): Boolean;

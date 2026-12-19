@@ -325,11 +325,13 @@ fn is_system_mode() -> bool {
 
 fn system_updates_dir() -> PathBuf {
     if cfg!(target_os = "windows") {
-        std::env::var_os("ProgramData")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("C:\\ProgramData"))
-            .join("Avro Keyboard Revived")
-            .join("updates")
+        // Next to the program in Program Files: writable only by
+        // administrators/SYSTEM, so nobody can swap the verified installer
+        // before SYSTEM runs it. (%ProgramData% is user-writable here.)
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("updates")))
+            .unwrap_or_else(|| PathBuf::from("C:\\Windows\\Temp\\AvroKeyboardRevived"))
     } else {
         PathBuf::from("/var/cache/avro-keyboard-revived")
     }
@@ -433,29 +435,43 @@ pub fn linux_package_kind() -> Option<LinuxPkg> {
 
 #[cfg(target_os = "windows")]
 fn platform_install(file: &Path) -> Result<Installed, String> {
+    // A running .exe cannot be overwritten but it can be renamed: move this
+    // program aside so the installer can put the new version in place.
+    let moved = std::env::current_exe().ok().and_then(|exe| {
+        let old = exe.with_extension("exe.old");
+        let _ = fs::remove_file(&old);
+        fs::rename(&exe, &old).ok().map(|_| (exe, old))
+    });
     let mut cmd = std::process::Command::new(file);
-    cmd.args([
-        "/VERYSILENT",
-        "/SUPPRESSMSGBOXES",
-        "/NORESTART",
-        "/SP-",
-        "/UPDATE=1",
-    ]);
-    if is_system_mode() {
-        let status = cmd
-            .status()
-            .map_err(|e| format!("could not start the installer: {e}"))?;
-        return if status.success() {
-            Ok(Installed::Done)
+    // SYSTEM task: no window at all. The user clicked "Install": show
+    // progress (Windows asks for permission first).
+    cmd.arg(if is_system_mode() {
+        "/VERYSILENT"
+    } else {
+        "/SILENT"
+    });
+    cmd.args(["/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/UPDATE=1"]);
+    match cmd.spawn() {
+        Ok(_) => Ok(if is_system_mode() {
+            Installed::Done
         } else {
-            Err(format!("installer failed ({status})"))
-        };
+            Installed::InstallerStarted
+        }),
+        Err(e) => {
+            if let Some((exe, old)) = moved {
+                let _ = fs::rename(old, exe);
+            }
+            Err(format!("could not start the installer: {e}"))
+        }
     }
-    // Interactive: Windows asks for permission (UAC); the installer closes
-    // and restarts this app.
-    cmd.spawn()
-        .map_err(|e| format!("could not start the installer: {e}"))?;
-    Ok(Installed::InstallerStarted)
+}
+
+/// Remove the copy left behind by a previous update (see `platform_install`).
+#[cfg(target_os = "windows")]
+pub fn cleanup_previous_update() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = fs::remove_file(exe.with_extension("exe.old"));
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -554,6 +570,9 @@ fn rustix_is_root() -> bool {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
         .unwrap_or(false)
 }
+
+#[cfg(not(target_os = "windows"))]
+pub fn cleanup_previous_update() {}
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 fn platform_install(_file: &Path) -> Result<Installed, String> {
