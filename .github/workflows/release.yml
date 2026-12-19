@@ -1,0 +1,209 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)build, e.g. v1.0.0"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Check version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - id: v
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          CARGO_VERSION=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          if [ "$VERSION" != "$CARGO_VERSION" ]; then
+            echo "Tag $TAG does not match Cargo.toml version $CARGO_VERSION" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Windows installer
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc, i686-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: |
+          cargo build --release -p avro-app -p avro-tsf
+          cargo build --release -p avro-tsf --target i686-pc-windows-msvc
+      - name: Collect
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist\windows | Out-Null
+          Copy-Item target\release\avro-keyboard-revived.exe dist\windows\AvroKeyboardRevived.exe
+          Copy-Item target\release\avro_tsf.dll dist\windows\avro_tsf_x64.dll
+          Copy-Item target\i686-pc-windows-msvc\release\avro_tsf.dll dist\windows\avro_tsf_x86.dll
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc /Qp "/DVersion=${{ needs.version.outputs.version }}" "/DDist=..\..\dist\windows" packaging\windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/AvroKeyboardRevived-*-windows-x64-setup.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS app
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Build universal binaries
+        run: |
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --target $t -p avro-app -p avro-imk
+          done
+          mkdir -p dist/bin
+          lipo -create -output dist/bin/AvroKeyboardRevived \
+            target/aarch64-apple-darwin/release/avro-keyboard-revived \
+            target/x86_64-apple-darwin/release/avro-keyboard-revived
+          lipo -create -output dist/bin/AvroRevivedInput \
+            target/aarch64-apple-darwin/release/AvroRevivedInput \
+            target/x86_64-apple-darwin/release/AvroRevivedInput
+      - name: Package
+        run: bash packaging/macos/make-app.sh "${{ needs.version.outputs.version }}" dist/bin/AvroKeyboardRevived dist/bin/AvroRevivedInput dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            dist/*.dmg
+            dist/*.app.tar.gz
+          if-no-files-found: error
+
+  linux:
+    name: Linux packages
+    needs: version
+    runs-on: ubuntu-latest
+    # Build on an older distribution so the binaries run on older systems too.
+    container: ubuntu:22.04
+    steps:
+      - name: Tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config dpkg-dev rpm file xz-utils
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb,cargo-generate-rpm
+      - name: Build
+        run: |
+          cargo build --release -p avro-app -p avro-ibus
+          ./target/release/ibus-engine-avro-revived --xml --exec /usr/libexec/ibus-engine-avro-revived > packaging/linux/avro-keyboard-revived.xml
+      - name: Packages
+        run: |
+          V=${{ needs.version.outputs.version }}
+          mkdir -p dist
+          cargo deb -p avro-app --no-build --deb-version "$V-1" -o "dist/avro-keyboard-revived_${V}-1_amd64.deb"
+          cargo generate-rpm -p crates/avro-app --payload-compress xz -o "dist/avro-keyboard-revived-${V}-1.x86_64.rpm"
+          T="avro-keyboard-revived-${V}-linux-x86_64"
+          mkdir -p "$T"
+          cp target/release/avro-keyboard-revived target/release/ibus-engine-avro-revived "$T/"
+          cp packaging/linux/avro-keyboard-revived.xml packaging/linux/avro-keyboard-revived.desktop \
+             packaging/linux/avro-keyboard-revived-update.service packaging/linux/avro-keyboard-revived-update.timer \
+             packaging/linux/install.sh README.md LICENSE.txt "$T/"
+          cp assets/logo/avro-keyboard-revived.svg "$T/"
+          cp assets/logo/png/256.png "$T/avro-keyboard-revived.png"
+          tar -czf "dist/$T.tar.gz" "$T"
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: [version, windows, macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Checksums and signature
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "UPDATE_SIGNING_KEY secret is missing: updates must be signed" >&2
+            exit 1
+          fi
+          mkdir -p release
+          find artifacts -type f -exec cp {} release/ \;
+          cd release
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cd ..
+          cargo run --release -q -p avro-release-tool -- sign release/SHA256SUMS.txt
+          PUB=$(grep -o 'RELEASE_PUBLIC_KEY: &str = "[^"]*"' crates/avro-app/src/updater.rs | sed 's/.*"\(.*\)"/\1/')
+          cargo run --release -q -p avro-release-tool -- verify release/SHA256SUMS.txt "$PUB"
+      - name: Release notes
+        run: |
+          V=${{ needs.version.outputs.version }}
+          sed "s/@VERSION@/$V/g" packaging/release-notes.md > notes.md
+          if [ -f "CHANGELOG.md" ]; then
+            awk -v v="## $V" '$0 ~ "^## " { p = ($0 ~ v) } p' CHANGELOG.md >> notes.md || true
+          fi
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=${{ needs.version.outputs.tag }}
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/* --clobber
+          else
+            gh release create "$TAG" release/* --title "Avro Keyboard Revived ${{ needs.version.outputs.version }}" --notes-file notes.md
+          fi

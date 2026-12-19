@@ -1,0 +1,12 @@
+[Unit]
+Description=Avro Keyboard Revived automatic update
+Documentation=https://github.com/riyadmondol2006/Avro-Keyboard-Revived
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/avro-keyboard-revived --check-updates --system
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=true

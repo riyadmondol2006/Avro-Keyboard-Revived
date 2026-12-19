@@ -30,3 +30,55 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 [target.'cfg(windows)'.dependencies]
 avro-tsf = { path = "../avro-tsf" }
 
+
+# ---------------------------------------------------------------------------
+# Linux packages (cargo deb -p avro-app / cargo generate-rpm -p crates/avro-app)
+
+[package.metadata.deb]
+name = "avro-keyboard-revived"
+maintainer = "Avro Keyboard Revived maintainers <noreply@github.com>"
+copyright = "Avro Keyboard Revived contributors (MPL-2.0); original Avro Keyboard by OmicronLab"
+license-file = ["../../LICENSE.txt", "0"]
+extended-description = """\
+Type Bangla on Linux with Avro Phonetic (write Bangla using English letters) \
+or a fixed keyboard layout (Probhat, National/Jatiya, Bornona, Munir Optima, \
+Avro Easy). Includes word suggestions, autocorrect, a practice box, large \
+easy-to-read settings and automatic updates. Works with IBus (GNOME, KDE, Xfce \
+and others, on X11 and Wayland)."""
+section = "utils"
+priority = "optional"
+depends = "$auto, ibus (>= 1.5)"
+recommends = "fonts-noto-core | fonts-beng-extra"
+maintainer-scripts = "../../packaging/linux/scripts"
+assets = [
+    ["target/release/avro-keyboard-revived", "usr/bin/", "755"],
+    ["target/release/ibus-engine-avro-revived", "usr/libexec/", "755"],
+    ["../../packaging/linux/avro-keyboard-revived.xml", "usr/share/ibus/component/", "644"],
+    ["../../packaging/linux/avro-keyboard-revived.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/avro-keyboard-revived-update.service", "lib/systemd/system/", "644"],
+    ["../../packaging/linux/avro-keyboard-revived-update.timer", "lib/systemd/system/", "644"],
+    ["../../assets/logo/avro-keyboard-revived.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["../../assets/logo/png/256.png", "usr/share/icons/hicolor/256x256/apps/avro-keyboard-revived.png", "644"],
+    ["../../README.md", "usr/share/doc/avro-keyboard-revived/", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "avro-keyboard-revived"
+summary = "Easy Bangla typing (Avro Phonetic and fixed layouts) for IBus"
+license = "MPL-2.0"
+url = "https://github.com/riyadmondol2006/Avro-Keyboard-Revived"
+post_install_script = "../../packaging/linux/scripts/postinst"
+pre_uninstall_script = "if [ \"$1\" = 0 ]; then systemctl disable --now avro-keyboard-revived-update.timer >/dev/null 2>&1 || true; fi"
+assets = [
+    { source = "target/release/avro-keyboard-revived", dest = "/usr/bin/avro-keyboard-revived", mode = "755" },
+    { source = "target/release/ibus-engine-avro-revived", dest = "/usr/libexec/ibus-engine-avro-revived", mode = "755" },
+    { source = "../../packaging/linux/avro-keyboard-revived.xml", dest = "/usr/share/ibus/component/avro-keyboard-revived.xml", mode = "644" },
+    { source = "../../packaging/linux/avro-keyboard-revived.desktop", dest = "/usr/share/applications/avro-keyboard-revived.desktop", mode = "644" },
+    { source = "../../packaging/linux/avro-keyboard-revived-update.service", dest = "/usr/lib/systemd/system/avro-keyboard-revived-update.service", mode = "644" },
+    { source = "../../packaging/linux/avro-keyboard-revived-update.timer", dest = "/usr/lib/systemd/system/avro-keyboard-revived-update.timer", mode = "644" },
+    { source = "../../assets/logo/avro-keyboard-revived.svg", dest = "/usr/share/icons/hicolor/scalable/apps/avro-keyboard-revived.svg", mode = "644" },
+    { source = "../../assets/logo/png/256.png", dest = "/usr/share/icons/hicolor/256x256/apps/avro-keyboard-revived.png", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+ibus = ">= 1.5"
