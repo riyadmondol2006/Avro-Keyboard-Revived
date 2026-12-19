@@ -68,7 +68,7 @@ jobs:
       - name: Build text service and settings app for Windows 7+
         shell: pwsh
         run: |
-          cargo +nightly-2026-12-10 build --release -Z build-std --target x86_64-win7-windows-msvc -p avro-tsf --lib --example e2e_notepad --example e2e_topbar
+          cargo +nightly-2026-12-10 build --release -Z build-std --target x86_64-win7-windows-msvc -p avro-tsf --lib --example e2e_notepad --example e2e_topbar --example switch_probe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +nightly-2026-12-10 build --release -Z build-std --target i686-win7-windows-msvc -p avro-tsf -p avro-app
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -94,6 +94,9 @@ jobs:
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
       - name: Type in Notepad
         run: target\x86_64-win7-windows-msvc\release\examples\e2e_notepad.exe
+      - name: Which keyboard switch works here (diagnostic)
+        continue-on-error: true
+        run: target\x86_64-win7-windows-msvc\release\examples\switch_probe.exe
       - name: Floating bar (one click switches; memory and CPU)
         shell: pwsh
         run: |
