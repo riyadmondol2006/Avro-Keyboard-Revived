@@ -68,14 +68,25 @@ impl State {
 
     /// Change the configuration from the input menu: save it for the
     /// settings app and apply it right away.
-    pub fn change_config(&mut self, change: impl FnOnce(&mut Config)) -> Option<String> {
+    ///
+    /// The change is applied to a fresh copy of the file (saving our cached
+    /// copy would undo settings saved meanwhile by the settings app), so
+    /// `change` should set values rather than toggle them.
+    pub fn change_config(&mut self, change: impl Fn(&mut Config)) -> Option<String> {
         let commit = self.engine.flush();
-        let mut cfg = self.config().clone();
-        change(&mut cfg);
-        if let Err(e) = cfg.save() {
-            log::warn!("could not save the configuration: {e}");
-        }
-        self.engine.set_settings(cfg.typing.clone());
+        let typing = match Config::update(&change) {
+            Ok(saved) => saved.typing,
+            Err(e) => {
+                // Damaged or unreadable file: leave it alone, but still
+                // apply the choice to this session.
+                log::warn!("could not save the configuration: {e}");
+                let mut cfg = self.config().clone();
+                cfg.typing = self.engine.settings().clone();
+                change(&mut cfg);
+                cfg.typing
+            }
+        };
+        self.engine.set_settings(typing);
         // Pick up the saved file so the watcher does not report it later.
         let _ = self.reload_if_changed();
         commit

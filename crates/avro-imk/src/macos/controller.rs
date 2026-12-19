@@ -101,14 +101,18 @@ define_class!(
             guard("avroSelectLayout:", (), || {
                 let Some(id) = menu::layout_id_from_sender(sender) else { return };
                 log::info!("layout chosen from the input menu: {id}");
-                self.apply_change(|s| s.change_config(|c| c.typing.layout = id));
+                self.apply_change(|s| s.change_config(move |c| c.typing.layout.clone_from(&id)));
             });
         }
 
         #[unsafe(method(avroToggleSuggestions:))]
         fn toggle_suggestions_action(&self, _sender: Option<&AnyObject>) {
             guard("avroToggleSuggestions:", (), || {
-                self.apply_change(|s| s.change_config(|c| c.typing.suggestions = !c.typing.suggestions));
+                self.apply_change(|s| {
+                    // What the menu showed, not what the file says now.
+                    let on = !s.engine.settings().suggestions;
+                    s.change_config(move |c| c.typing.suggestions = on)
+                });
             });
         }
 

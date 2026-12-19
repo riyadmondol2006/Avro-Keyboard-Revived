@@ -404,15 +404,28 @@ impl EngineObject {
                     return;
                 }
                 let commit = s.engine.flush();
-                let mut cfg = s.config().clone();
-                if let Some(id) = name.strip_prefix("layout:") {
-                    cfg.typing.layout = id.to_string();
-                } else {
-                    cfg.typing.suggestions = !cfg.typing.suggestions;
-                }
-                if let Err(e) = cfg.save() {
-                    log::warn!("could not save config: {e}");
-                }
+                // Set what the user saw in the menu, on a fresh copy of the
+                // file: saving our cached copy would undo settings saved
+                // meanwhile by the settings app.
+                let layout = name.strip_prefix("layout:").map(str::to_string);
+                let suggestions = !s.engine.settings().suggestions;
+                let change = move |c: &mut Config| match &layout {
+                    Some(id) => c.typing.layout.clone_from(id),
+                    None => c.typing.suggestions = suggestions,
+                };
+                let typing = match Config::update(&change) {
+                    Ok(saved) => saved.typing,
+                    Err(e) => {
+                        // Damaged or unreadable file: leave it alone, but
+                        // still apply the choice to this session.
+                        log::warn!("could not save the settings: {e}");
+                        let mut cfg = s.config().clone();
+                        cfg.typing = s.engine.settings().clone();
+                        change(&mut cfg);
+                        cfg.typing
+                    }
+                };
+                s.engine.set_settings(typing);
                 s.reload_if_changed();
                 view = Some(view_of(&s, commit));
             }
