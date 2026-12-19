@@ -74,6 +74,9 @@ pub enum InputMode {
 #[derive(Debug, Default)]
 struct PhoneticState {
     roman: String,
+    /// How many letters each key added to `roman` (the number-pad dot adds
+    /// two: `.` + `` ` ``), so Backspace takes back one key at a time.
+    key_lens: Vec<u8>,
     items: Vec<String>,
     selected: usize,
     /// The item picked automatically for the current letters. Only a
@@ -274,6 +277,7 @@ impl Engine {
     fn reset_phonetic(&mut self) {
         let p = &mut self.phonetic;
         p.roman.clear();
+        p.key_lens.clear();
         p.items.clear();
         p.selected = 0;
         p.default_selected = 0;
@@ -347,7 +351,12 @@ impl Engine {
                 if !composing {
                     return KeyResult::pass();
                 }
-                self.phonetic.roman.pop();
+                // Take back the whole key: one Backspace after the number-pad
+                // dot (typed as ".`") must not leave "." alone, which is a dari.
+                let n = self.phonetic.key_lens.pop().unwrap_or(1);
+                for _ in 0..n {
+                    self.phonetic.roman.pop();
+                }
                 if self.phonetic.roman.is_empty() {
                     self.reset_phonetic();
                 } else {
@@ -387,6 +396,8 @@ impl Engine {
             },
         };
         self.phonetic.roman.push_str(&text);
+        let n = text.chars().count().min(u8::MAX.into()) as u8;
+        self.phonetic.key_lens.push(n);
         self.update_phonetic();
         KeyResult::consumed()
     }
@@ -566,6 +577,28 @@ mod tests {
         let other = e.candidates()[e.selected() + 1].clone();
         assert_eq!(e.commit_candidate(e.selected() + 1), Some(other.clone()));
         assert_eq!(e.memory().get("kemon"), Some(other.as_str()));
+    }
+
+    #[test]
+    fn backspace_after_numpad_dot() {
+        // Number-pad 1 . gives "১."; one Backspace must give "১", not the
+        // dari "১।".
+        let mut e = Engine::default();
+        e.process_key(&KeyInput::plain(KeyCode::Numpad1));
+        e.process_key(&KeyInput::plain(KeyCode::NumpadDecimal));
+        assert_eq!(e.preedit(), "১.");
+        e.process_key(&KeyInput::plain(KeyCode::Backspace));
+        assert_eq!(e.preedit(), "১");
+        assert_eq!(e.roman(), "1");
+        // Shift+\ types a dot the same way.
+        e.process_key(&KeyInput::shifted(KeyCode::Backslash));
+        assert_eq!(e.preedit(), "১.");
+        e.process_key(&KeyInput::plain(KeyCode::Backspace));
+        assert_eq!(e.preedit(), "১");
+        // Plain letters still go one at a time.
+        e.process_key(&KeyInput::plain(KeyCode::K));
+        e.process_key(&KeyInput::plain(KeyCode::Backspace));
+        assert_eq!(e.roman(), "1");
     }
 
     #[test]
