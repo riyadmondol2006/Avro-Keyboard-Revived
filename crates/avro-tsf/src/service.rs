@@ -61,6 +61,7 @@ impl UiPrefs {
                 high_contrast: c.ui.high_contrast,
                 show_typed_letters: c.ui.show_typed_letters,
                 bangla_ui: c.ui.language == UiLanguage::Bangla,
+                caps_lock: false,
             },
             show_mode_banner: c.ui.show_mode_banner,
         }
@@ -419,7 +420,8 @@ impl TextService_Impl {
                 e.selected(),
             )
         };
-        let style = self.style();
+        let mut style = self.style();
+        style.caps_lock = keys::caps_lock_on();
         let anchor = self.anchor();
         if show && self.candidates.borrow().is_none() {
             // Created on first use: most programs never need it.
