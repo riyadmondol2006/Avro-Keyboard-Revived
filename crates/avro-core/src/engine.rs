@@ -76,6 +76,9 @@ struct PhoneticState {
     roman: String,
     items: Vec<String>,
     selected: usize,
+    /// The item picked automatically for the current letters. Only a
+    /// different choice is remembered.
+    default_selected: usize,
     suggester: Suggester,
 }
 
@@ -224,11 +227,11 @@ impl Engine {
         self.fixed.is_none() && !self.phonetic.roman.is_empty() && self.settings.suggestions
     }
 
-    /// Highlight suggestion `index` (e.g. arrow keys or mouse hover).
+    /// Highlight suggestion `index` (e.g. arrow keys or mouse hover). The
+    /// choice is remembered only if the word is then committed with it.
     pub fn select(&mut self, index: usize) {
         if index < self.phonetic.items.len() {
             self.phonetic.selected = index;
-            self.remember_selection();
         }
     }
 
@@ -246,6 +249,9 @@ impl Engine {
             None => {
                 let t = self.raw_preedit().to_string();
                 let had_word = !self.phonetic.roman.is_empty();
+                if had_word {
+                    self.remember_choice();
+                }
                 self.reset_phonetic();
                 if had_word && !t.is_empty() {
                     Some(t)
@@ -270,6 +276,7 @@ impl Engine {
         p.roman.clear();
         p.items.clear();
         p.selected = 0;
+        p.default_selected = 0;
         p.suggester.reset();
     }
 
@@ -427,6 +434,7 @@ impl Engine {
             .suggest(&p.roman, &self.settings, &self.autocorrect, &self.memory);
         p.items = s.items;
         p.selected = s.selected;
+        p.default_selected = s.selected;
     }
 
     fn move_selection(&mut self, delta: isize) {
@@ -436,17 +444,27 @@ impl Engine {
         }
         let i = (self.phonetic.selected as isize + delta).rem_euclid(n);
         self.phonetic.selected = i as usize;
-        self.remember_selection();
     }
 
-    fn remember_selection(&mut self) {
+    /// The word is being committed: remember the suggestion if the user
+    /// picked another one than the automatic choice. Browsing the list and
+    /// then typing on does not count (the next letter picks again).
+    fn remember_choice(&mut self) {
         if !self.settings.remember_choices || self.fixed.is_some() {
             return;
         }
-        let (_, mid, _) = crate::suggest::cut_text(&self.phonetic.roman);
-        if let Some(item) = self.phonetic.items.get(self.phonetic.selected).cloned()
-            && !mid.trim().is_empty()
-        {
+        let p = &self.phonetic;
+        let (Some(item), Some(default)) =
+            (p.items.get(p.selected), p.items.get(p.default_selected))
+        else {
+            return;
+        };
+        if item == default {
+            return;
+        }
+        let (_, mid, _) = crate::suggest::cut_text(&p.roman);
+        if !mid.trim().is_empty() {
+            let item = item.clone();
             self.memory.set(&mid, &item);
         }
     }
@@ -507,8 +525,47 @@ mod tests {
         let first = e.preedit();
         assert!(e.candidates().len() > 1);
         assert!(e.process_key(&KeyInput::plain(KeyCode::Down)).handled);
-        assert_ne!(e.preedit(), first);
-        assert!(e.memory().get("kemon").is_some());
+        let chosen = e.preedit();
+        assert_ne!(chosen, first);
+        // Remembered when the word is committed with it.
+        assert!(e.memory().get("kemon").is_none());
+        let r = e.process_key(&KeyInput::plain(KeyCode::Space));
+        assert_eq!(r.commit.as_deref(), Some(chosen.as_str()));
+        assert_eq!(e.memory().get("kemon"), Some(chosen.as_str()));
+    }
+
+    #[test]
+    fn browsing_suggestions_is_not_a_choice() {
+        // kemo, Down, then n + Space: the user typed on, so neither the
+        // browsed কেমও nor the automatic কেমন is remembered.
+        let mut e = Engine::default();
+        for c in [KeyCode::K, KeyCode::E, KeyCode::M, KeyCode::O] {
+            e.process_key(&KeyInput::plain(c));
+        }
+        e.process_key(&KeyInput::plain(KeyCode::Down));
+        e.process_key(&KeyInput::plain(KeyCode::N));
+        let r = e.process_key(&KeyInput::plain(KeyCode::Space));
+        assert_eq!(r.commit.as_deref(), Some("কেমন"));
+        assert_eq!(e.memory().get("kemo"), None);
+        assert_eq!(e.memory().get("kemon"), None);
+        assert!(!e.memory().is_dirty());
+
+        // Going back to the automatic choice before committing: nothing new.
+        for c in [KeyCode::K, KeyCode::E, KeyCode::M, KeyCode::O, KeyCode::N] {
+            e.process_key(&KeyInput::plain(c));
+        }
+        e.process_key(&KeyInput::plain(KeyCode::Down));
+        e.process_key(&KeyInput::plain(KeyCode::Up));
+        e.process_key(&KeyInput::plain(KeyCode::Space));
+        assert!(!e.memory().is_dirty());
+
+        // A click on a suggestion is a choice.
+        for c in [KeyCode::K, KeyCode::E, KeyCode::M, KeyCode::O, KeyCode::N] {
+            e.process_key(&KeyInput::plain(c));
+        }
+        let other = e.candidates()[e.selected() + 1].clone();
+        assert_eq!(e.commit_candidate(e.selected() + 1), Some(other.clone()));
+        assert_eq!(e.memory().get("kemon"), Some(other.as_str()));
     }
 
     #[test]
