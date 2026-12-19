@@ -16,6 +16,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::mem::ManuallyDrop;
+use std::rc::Rc;
 use std::sync::Once;
 use std::time::{Duration, Instant};
 
@@ -797,9 +798,13 @@ fn text_ext(ec: u32, ctx: &ITfContext, comp: &ITfComposition) -> Option<RECT> {
     }
 }
 
-impl ButtonHost for TextService_Impl {
+/// What the language-bar button acts on: the text service, kept alive by
+/// this reference until `Deactivate` detaches the button.
+struct ServiceHost(ComObject<TextService>);
+
+impl ButtonHost for ServiceHost {
     fn toggle_mode(&self) {
-        self.do_toggle();
+        self.0.do_toggle();
     }
 
     fn open_settings(&self) {
@@ -837,11 +842,12 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                         }
                         let _ = ksm.UnadviseKeyEventSink(self.client_id.get());
                     }
-                    if let Some(lb) = self.langbar.borrow_mut().take()
-                        && let Ok(mgr) = tm.cast::<ITfLangBarItemMgr>()
-                    {
-                        let item: ITfLangBarItemButton = lb.to_interface();
-                        let _ = mgr.RemoveItem(&item);
+                    if let Some(lb) = self.langbar.borrow_mut().take() {
+                        lb.detach();
+                        if let Ok(mgr) = tm.cast::<ITfLangBarItemMgr>() {
+                            let item: ITfLangBarItemButton = lb.to_interface();
+                            let _ = mgr.RemoveItem(&item);
+                        }
                     }
                 }
             }
@@ -945,11 +951,9 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
 
             // Taskbar input-mode button.
             unsafe {
-                let host: &dyn ButtonHost = self;
-                let host: *const dyn ButtonHost = host as *const dyn ButtonHost;
                 let bangla = self.engine.borrow().mode() == InputMode::Bangla;
                 let button = ComObject::new(LangBarButton::new(
-                    host,
+                    Rc::new(ServiceHost(self.obj())),
                     bangla,
                     cfg.ui.language == UiLanguage::Bangla,
                 ));
@@ -957,6 +961,8 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                     let item: ITfLangBarItemButton = button.to_interface();
                     if mgr.AddItem(&item).is_ok() {
                         *self.langbar.borrow_mut() = Some(button);
+                    } else {
+                        button.detach();
                     }
                 }
             }
