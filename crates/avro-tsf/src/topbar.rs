@@ -321,7 +321,10 @@ fn activate_avro_keyboard(foreground: HWND) -> bool {
                 TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
             );
             match r {
-                Ok(()) => return true,
+                Ok(()) => {
+                    log::info!("asked Windows to use the Avro keyboard");
+                    return true;
+                }
                 Err(e) => log::warn!("could not switch keyboards: {e}"),
             }
         }
@@ -1109,9 +1112,15 @@ fn set_bangla(hwnd: HWND, bangla: bool) {
     else {
         return;
     };
+    log::info!(
+        "switching to {} (the Bangla keyboard is {})",
+        if bangla { "Bangla" } else { "English" },
+        if keyboard_bangla { "on" } else { "off" }
+    );
     if bangla && !keyboard_bangla {
         let fg = unsafe { GetForegroundWindow() };
         if !activate_avro_keyboard(fg) {
+            log::warn!("could not turn the Avro keyboard on");
             // Not installed properly: the settings window explains and
             // offers a one-click fix.
             open_settings();
@@ -1152,8 +1161,10 @@ fn check_activation(hwnd: HWND) {
         let tid = GetWindowThreadProcessId(fg, None);
         (GetKeyboardLayout(tid).0 as usize & 0xffff) as u16
     };
-    if !is_bangla_language(lang) {
-        log::info!("asking the window to switch to the Bangla keyboard");
+    if is_bangla_language(lang) {
+        log::info!("the Bangla keyboard is on");
+    } else {
+        log::info!("keyboard language is {lang:04x}: asking the window to switch to Bangla");
         request_language(fg, LANGID_BN_BD);
     }
     refresh(hwnd, false);

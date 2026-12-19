@@ -144,6 +144,14 @@ mod win {
         }
     }
 
+    /// Low word of the keyboard layout of the window's thread (its language).
+    fn keyboard_language(hwnd: HWND) -> u16 {
+        unsafe {
+            let tid = GetWindowThreadProcessId(hwnd, None);
+            (GetKeyboardLayout(tid).0 as usize & 0xffff) as u16
+        }
+    }
+
     /// Screen point inside the bar's বাংলা / English button (right of the
     /// square logo).
     fn mode_button(bar: HWND) -> (i32, i32) {
@@ -172,25 +180,6 @@ mod win {
         }
         if let Err(e) = avro_tsf::register::enable_for_current_user() {
             println!("InstallLayoutOrTip failed: {e}");
-        }
-
-        // Start from the ordinary English (US) keyboard everywhere.
-        unsafe {
-            if let Ok(mgr) = CoCreateInstance::<_, ITfInputProcessorProfileMgr>(
-                &CLSID_TF_InputProcessorProfiles,
-                None,
-                CLSCTX_INPROC_SERVER,
-            ) {
-                let r = mgr.ActivateProfile(
-                    TF_PROFILETYPE_KEYBOARDLAYOUT,
-                    0x0409,
-                    &GUID::zeroed(),
-                    &GUID::zeroed(),
-                    HKL(0x0409_0409 as _),
-                    TF_IPPMF_FORSESSION,
-                );
-                println!("English (US) keyboard: {r:?}");
-            }
         }
 
         let mut bar_process = match std::process::Command::new(&exe).arg("--topbar").spawn() {
@@ -231,6 +220,43 @@ mod win {
             return 2;
         };
 
+        // Notepad starts with the Avro keyboard (the previous test left it
+        // on): switch it to the ordinary English (US) keyboard.
+        let english = HKL(0x0409_0409 as _);
+        unsafe {
+            if let Ok(mgr) = CoCreateInstance::<_, ITfInputProcessorProfileMgr>(
+                &CLSID_TF_InputProcessorProfiles,
+                None,
+                CLSCTX_INPROC_SERVER,
+            ) {
+                let r = mgr.ActivateProfile(
+                    TF_PROFILETYPE_KEYBOARDLAYOUT,
+                    0x0409,
+                    &GUID::zeroed(),
+                    &GUID::zeroed(),
+                    english,
+                    TF_IPPMF_FORSESSION,
+                );
+                println!("English (US) keyboard for the session: {r:?}");
+            }
+        }
+        sleep(Duration::from_millis(800));
+        if keyboard_language(main) != 0x0409 {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(main),
+                    WM_INPUTLANGCHANGEREQUEST,
+                    WPARAM(0),
+                    LPARAM(english.0 as isize),
+                );
+            }
+            sleep(Duration::from_millis(800));
+        }
+        println!(
+            "Notepad's keyboard language: {:04x}",
+            keyboard_language(main)
+        );
+
         type_ascii("ok ");
         sleep(Duration::from_millis(600));
         let before = read_text(edit);
@@ -242,6 +268,10 @@ mod win {
         sleep(Duration::from_secs(2));
         let focus_kept = unsafe { GetForegroundWindow() } == main;
         println!("Notepad still has the focus after the click: {focus_kept}");
+        println!(
+            "Notepad's keyboard language after the click: {:04x}",
+            keyboard_language(main)
+        );
         type_ascii("ami ");
         sleep(Duration::from_millis(800));
         let bangla = read_text(edit);
