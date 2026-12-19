@@ -10,6 +10,7 @@ use iced::widget::{Text, button, column, container, row, scrollable, space, text
 use iced::{Alignment, Element, Font, Length, Padding};
 
 use super::Message;
+use super::icons::{self, Glyph};
 use super::strings::{self as s, T};
 use super::style::{self, Colors, NoticeKind};
 
@@ -86,6 +87,14 @@ impl Ui {
     pub fn huge(&self) -> f32 {
         40.0 * self.scale
     }
+    /// Label of the one giant button on the home page.
+    pub fn big(&self) -> f32 {
+        22.0 * self.scale
+    }
+    /// Icons next to labels.
+    pub fn icon(&self) -> f32 {
+        24.0 * self.scale
+    }
 
     /// Spacing grows a little with the text, but not as fast.
     pub fn gap(&self, px: f32) -> f32 {
@@ -97,7 +106,17 @@ impl Ui {
     }
 
     pub fn sidebar_width(&self) -> f32 {
-        250.0 * (1.0 + (self.scale - 1.0) * 0.7)
+        265.0 * (1.0 + (self.scale - 1.0) * 0.6)
+    }
+
+    /// The sidebar when the window is narrow for the text size.
+    pub fn compact_sidebar_width(&self) -> f32 {
+        (self.small() * 6.5).max(110.0)
+    }
+
+    /// Below this width the page gets the compact sidebar.
+    pub fn min_content_width(&self) -> f32 {
+        600.0 * (1.0 + (self.scale - 1.0) * 0.6)
     }
 
     pub fn content_max_width(&self) -> f32 {
@@ -171,6 +190,95 @@ pub fn secondary<'a>(
         .into()
 }
 
+/// A button with an icon in front of (or, for "next", after) its label.
+pub fn icon_button<'a>(
+    ui: Ui,
+    glyph: Glyph,
+    label: impl IntoFragment<'a>,
+    primary: bool,
+    on_press: Option<Message>,
+) -> Element<'a, Message> {
+    let enabled = on_press.is_some();
+    let fg = match (primary, enabled) {
+        (_, false) => ui.c.muted,
+        (true, true) => ui.c.on_primary,
+        (false, true) => ui.c.text,
+    };
+    let icon = icons::line(glyph, fg, ui.icon());
+    let text = button_label(ui, label);
+    let content = if glyph == Glyph::ArrowRight {
+        row![text, icon]
+    } else {
+        row![icon, text]
+    };
+    let b = button(content.spacing(ui.gap(10.0)).align_y(Alignment::Center))
+        .padding(ui.button_padding())
+        .on_press_maybe(on_press);
+    if primary {
+        b.style(style::primary_button(ui.c)).into()
+    } else {
+        b.style(style::secondary_button(ui.c)).into()
+    }
+}
+
+/// The one very big button of a page (at least 72 px high).
+pub fn giant<'a>(
+    ui: Ui,
+    glyph: Glyph,
+    label: impl IntoFragment<'a>,
+    on_press: Option<Message>,
+) -> Element<'a, Message> {
+    let fg = if on_press.is_some() {
+        ui.c.on_primary
+    } else {
+        ui.c.muted
+    };
+    let content = row![
+        icons::line(glyph, fg, ui.icon() * 1.2),
+        bold(label, ui.big()).align_x(Alignment::Center)
+    ]
+    .spacing(ui.gap(14.0))
+    .align_y(Alignment::Center);
+    button(container(content).center_x(Length::Fill))
+        .width(Length::Fill)
+        .padding([ui.gap(20.0), ui.gap(28.0)])
+        .style(style::primary_button(ui.c))
+        .on_press_maybe(on_press)
+        .into()
+}
+
+/// Big buttons that work like tabs; the chosen one is filled and ticked.
+pub fn segments<'a>(ui: Ui, items: Vec<(T, bool, Message)>) -> Element<'a, Message> {
+    let mut r = row![].spacing(ui.gap(12.0));
+    for (label, selected, msg) in items {
+        let fg = if selected { ui.c.on_primary } else { ui.c.text };
+        let mut content = row![].spacing(ui.gap(10.0)).align_y(Alignment::Center);
+        if selected {
+            content = content.push(icons::line(Glyph::Check, fg, ui.icon()));
+        }
+        content = content.push(button_label(ui, ui.t(label)));
+        r = r.push(
+            button(content)
+                .padding(ui.button_padding())
+                .style(style::segment_button(ui.c, selected))
+                .on_press(msg),
+        );
+    }
+    r.wrap().vertical_spacing(ui.gap(12.0)).into()
+}
+
+/// The round status icon for a kind of message.
+pub fn status_icon<'a>(ui: Ui, kind: NoticeKind, size: f32) -> Element<'a, Message> {
+    let glyph = match kind {
+        NoticeKind::Ok => Glyph::Check,
+        NoticeKind::Error => Glyph::Cross,
+        NoticeKind::Info => Glyph::Info,
+        NoticeKind::Warning => Glyph::Exclamation,
+    };
+    let (bg, fg) = style::status_colors(ui.c, kind);
+    icons::badge(glyph, bg, fg, size)
+}
+
 pub fn danger<'a>(ui: Ui, label: impl IntoFragment<'a>, on_press: Message) -> Element<'a, Message> {
     button(button_label(ui, label))
         .padding(ui.button_padding())
@@ -214,11 +322,15 @@ pub fn notice<'a>(
         bold(format!("{}:", ui.t(label)), ui.body()),
         txt(message, ui.body())
     ]
-    .spacing(ui.gap(4.0));
+    .spacing(ui.gap(4.0))
+    .width(Length::Fill);
     if let Some(d) = details {
         col = col.push(txt(ui.fill(s::DETAILS, &[&d]), ui.small()));
     }
-    container(col)
+    let content = row![status_icon(ui, kind, ui.icon() * 1.2), col]
+        .spacing(ui.gap(14.0))
+        .align_y(Alignment::Start);
+    container(content)
         .padding(ui.gap(16.0))
         .width(Length::Fill)
         .style(style::notice(ui.c, kind))
