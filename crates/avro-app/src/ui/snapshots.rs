@@ -172,13 +172,18 @@ fn render_all_pages() {
             SMALL,
         );
         shots.render(
-            &format!("lesson-4-wrong-{tag}"),
-            &lesson(base(), 3, "bhalo"),
+            &format!("lesson-5-wrong-{tag}"),
+            &lesson(base(), 4, "bhalo"),
             SMALL,
         );
-        let a = lesson(base(), 4, "amar sOnar bangla");
-        shots.render(&format!("lesson-5-correct-{tag}"), &a, SMALL);
-        shots.render(&format!("full-lesson-5-correct-{tag}"), &a, FULL);
+        let a = lesson(base(), 5, "amar sOnar bangla");
+        shots.render(&format!("lesson-6-correct-{tag}"), &a, SMALL);
+        shots.render(&format!("full-lesson-6-correct-{tag}"), &a, FULL);
+        shots.render(
+            &format!("full-lesson-4-choose-{tag}"),
+            &lesson(base(), 3, "tomake"),
+            FULL,
+        );
         shots.render(
             &format!("lesson-last-done-{tag}"),
             &lesson(base(), last, "ami bhalO achi."),
@@ -248,7 +253,7 @@ fn render_all_pages() {
     shots.render("contrast-home-ready-bn", &a, SMALL);
     shots.render(
         "contrast-lesson-correct-bn",
-        &lesson(hc(Page::Practice), 3, "bhalO"),
+        &lesson(hc(Page::Practice), 4, "bhalO"),
         SMALL,
     );
     let mut a = hc(Page::Typing);

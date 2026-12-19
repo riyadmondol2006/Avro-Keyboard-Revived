@@ -427,6 +427,32 @@ impl Converter {
         out
     }
 
+    /// The suggestion list for one word, without the English word itself.
+    fn candidates(&mut self, word: &str) -> Vec<String> {
+        self.engine.reset();
+        for c in word.chars() {
+            if let Some((code, shift)) = key_for_us_char(c) {
+                self.engine.process_key(&KeyInput::new(
+                    code,
+                    Modifiers {
+                        shift,
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+        let list = self
+            .engine
+            .candidates()
+            .iter()
+            .filter(|w| !w.is_ascii())
+            .take(5)
+            .cloned()
+            .collect();
+        self.engine.reset();
+        list
+    }
+
     fn flush_word(&mut self, word: &mut String, out: &mut String) {
         if word.is_empty() {
             return;
@@ -458,6 +484,8 @@ struct Lessons {
     index: usize,
     input: String,
     output: String,
+    /// Suggestions for the word being typed (lessons that teach the list).
+    choices: Vec<String>,
     /// Made on the first key press, not at startup.
     conv: Option<Converter>,
 }
@@ -468,6 +496,7 @@ impl Lessons {
             index: 0,
             input: String::new(),
             output: String::new(),
+            choices: Vec::new(),
             conv: None,
         }
     }
@@ -477,13 +506,34 @@ impl Lessons {
             .conv
             .get_or_insert_with(|| Converter::new(Engine::default()));
         self.output = conv.convert(&input);
+        let pick = lessons::LESSONS[self.index.min(lessons::LESSONS.len() - 1)].pick;
+        self.choices = match input.split_whitespace().last() {
+            Some(word) if pick && !input.ends_with(char::is_whitespace) => conv.candidates(word),
+            _ => Vec::new(),
+        };
         self.input = input;
+    }
+
+    /// The learner clicked a word in the suggestion list: it replaces the
+    /// word being typed.
+    fn pick(&mut self, word: String) {
+        let keep = self
+            .output
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace())
+            .map(|(i, c)| i + c.len_utf8())
+            .unwrap_or(0);
+        self.output.truncate(keep);
+        self.output.push_str(&word);
+        self.choices.clear();
     }
 
     fn go(&mut self, index: usize) {
         self.index = index.min(lessons::LESSONS.len() - 1);
         self.input.clear();
         self.output.clear();
+        self.choices.clear();
     }
 }
 
@@ -622,6 +672,7 @@ pub enum Message {
 
     LearnMode(LearnMode),
     LessonInput(String),
+    LessonPick(String),
     LessonGo(usize),
 
     PracticeInput(String),
@@ -945,6 +996,10 @@ impl App {
             Message::LessonInput(text) => {
                 self.lessons.set_input(text);
                 Task::none()
+            }
+            Message::LessonPick(word) => {
+                self.lessons.pick(word);
+                operation::focus(LESSON_INPUT)
             }
             Message::LessonGo(index) => {
                 self.lessons.go(index);
@@ -1568,6 +1623,13 @@ mod tests {
             let mut l = Lessons::new();
             l.go(i);
             l.set_input(lesson.typed.to_string());
+            if lesson.pick {
+                // The first suggestion is wrong; clicking the right word in
+                // the list fixes it.
+                assert!(!lessons::is_correct(lesson, &l.output));
+                assert!(l.choices.iter().any(|w| w == lesson.bangla));
+                l.pick(lesson.bangla.to_string());
+            }
             assert!(
                 lessons::is_correct(lesson, &l.output),
                 "{} gave {}",
@@ -1579,9 +1641,15 @@ mod tests {
             assert!(lessons::is_correct(lesson, &l.output), "{}", lesson.bangla);
         }
         let mut l = Lessons::new();
-        l.go(3);
+        l.go(4);
         l.set_input("bhalo".into());
-        assert!(!lessons::is_correct(&lessons::LESSONS[3], &l.output));
+        assert!(!lessons::is_correct(&lessons::LESSONS[4], &l.output));
+        // Picking replaces only the word being typed.
+        let mut l = Lessons::new();
+        l.go(3);
+        l.set_input("ami tomake".into());
+        l.pick("তোমাকে".into());
+        assert_eq!(l.output, "আমি তোমাকে");
         // Moving on clears the box; the index stays in range.
         l.go(99);
         assert_eq!(l.index, lessons::LESSONS.len() - 1);

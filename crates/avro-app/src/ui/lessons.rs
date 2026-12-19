@@ -21,9 +21,12 @@ pub struct Lesson {
     pub bangla: &'static str,
     /// The one idea this lesson teaches.
     pub tip: T,
+    /// The right word is not the first suggestion: the lesson shows the
+    /// suggestion list and the learner picks it.
+    pub pick: bool,
 }
 
-pub const LESSONS: [Lesson; 9] = [
+pub const LESSONS: [Lesson; 10] = [
     Lesson {
         typed: "ami",
         bangla: "আমি",
@@ -31,11 +34,13 @@ pub const LESSONS: [Lesson; 9] = [
             "শব্দটি মুখে যেভাবে বলেন, সেভাবে ইংরেজি অক্ষরে লিখুন।",
             "Type the word the way you say it, using English letters.",
         ),
+        pick: false,
     },
     Lesson {
         typed: "bangla",
         bangla: "বাংলা",
         tip: t("ng লিখলে ং হয়।", "ng gives ং."),
+        pick: false,
     },
     Lesson {
         typed: "amar desh",
@@ -44,6 +49,16 @@ pub const LESSONS: [Lesson; 9] = [
             "দুটি শব্দের মাঝে Space চাবি চাপুন। এটি কিবোর্ডের সবচেয়ে লম্বা চাবি।",
             "Press Space between the two words. It is the longest key on the keyboard.",
         ),
+        pick: false,
+    },
+    Lesson {
+        typed: "tomake",
+        bangla: "তোমাকে",
+        tip: t(
+            "লেখার সময় শব্দের একটি তালিকা আসে। প্রথম শব্দটি ঠিক না হলে তালিকা থেকে ঠিক শব্দটিতে ক্লিক করুন। (অন্য প্রোগ্রামে ↓ চাবি চেপে Space দিলেও হয়।)",
+            "While you type, a list of words appears. If the first one is not right, click the right word in the list. (In other programs you can also press ↓ and then Space.)",
+        ),
+        pick: true,
     },
     Lesson {
         typed: "bhalO",
@@ -52,6 +67,7 @@ pub const LESSONS: [Lesson; 9] = [
             "বড় হাতের O দিলে ো-কার হয়। Shift চাবি চেপে ধরে o চাপুন।",
             "A capital O gives ো. Hold the Shift key and press o.",
         ),
+        pick: false,
     },
     Lesson {
         typed: "amar sOnar bangla",
@@ -60,6 +76,7 @@ pub const LESSONS: [Lesson; 9] = [
             "সোনার শব্দেও বড় হাতের O লাগবে।",
             "The word sOnar also needs a capital O.",
         ),
+        pick: false,
     },
     Lesson {
         typed: "Dhaka",
@@ -68,6 +85,7 @@ pub const LESSONS: [Lesson; 9] = [
             "বড় হাতের D দিলে ড হয়, আর Dh দিলে ঢ।",
             "A capital D gives ড, and Dh gives ঢ.",
         ),
+        pick: false,
     },
     Lesson {
         typed: "123",
@@ -76,6 +94,7 @@ pub const LESSONS: [Lesson; 9] = [
             "ইংরেজি সংখ্যা চাপলেই বাংলা সংখ্যা হয়।",
             "English digits become Bangla digits.",
         ),
+        pick: false,
     },
     Lesson {
         typed: "kemon achen?",
@@ -84,6 +103,7 @@ pub const LESSONS: [Lesson; 9] = [
             "প্রশ্নের চিহ্ন (?) লিখতে Shift চেপে ধরে / চাবিটি চাপুন।",
             "For the question mark (?), hold Shift and press the / key.",
         ),
+        pick: false,
     },
     Lesson {
         typed: "ami bhalO achi.",
@@ -92,6 +112,7 @@ pub const LESSONS: [Lesson; 9] = [
             "শেষে ফুলস্টপ (.) দিলে বাংলা দাঁড়ি (।) হয়।",
             "A full stop (.) at the end gives the Bangla full stop (।).",
         ),
+        pick: false,
     },
 ];
 
@@ -231,15 +252,19 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
             st
         });
 
-    let mut col = column![header, target, tip, input, result].spacing(ui.gap(14.0));
+    let mut col = column![header, target, tip, input].spacing(ui.gap(14.0));
+    if lesson.pick && !l.choices.is_empty() && !correct {
+        col = col.push(choice_list(ui, &l.choices));
+    }
+    col = col.push(result);
     if !correct && l.input.trim().len() >= lesson.typed.len() {
         // Typed enough letters but it does not match: a gentle hint.
-        col = col.push(w::notice(
-            ui,
-            NoticeKind::Info,
-            ui.t(s::LESSON_NOT_YET),
-            None,
-        ));
+        let hint = if lesson.pick && !l.choices.is_empty() {
+            ui.fill(s::LESSON_PICK_HINT, &[lesson.bangla])
+        } else {
+            ui.t(s::LESSON_NOT_YET).to_string()
+        };
+        col = col.push(w::notice(ui, NoticeKind::Info, hint, None));
     }
 
     let mut buttons = row![].spacing(ui.gap(14.0)).align_y(Alignment::Center);
@@ -280,6 +305,26 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
     w::card(ui, col)
 }
 
+/// The suggestion list, as big buttons: the same choice the real
+/// suggestion window offers (it can be clicked too).
+fn choice_list<'a>(ui: Ui, choices: &[String]) -> Element<'a, Message> {
+    let mut list = row![].spacing(ui.gap(10.0)).align_y(Alignment::Center);
+    for (i, word) in choices.iter().enumerate() {
+        let label = format!("{}. {word}", ui.num(i + 1));
+        list = list.push(w::secondary(
+            ui,
+            label,
+            Some(Message::LessonPick(word.clone())),
+        ));
+    }
+    column![
+        w::bold(ui.t(s::LESSON_CHOOSE), ui.body()).color(ui.c.text),
+        list.wrap().vertical_spacing(ui.gap(10.0)),
+    ]
+    .spacing(ui.gap(8.0))
+    .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,12 +335,20 @@ mod tests {
         assert!((6..=10).contains(&LESSONS.len()));
         for lesson in &LESSONS {
             let mut engine = Engine::default();
-            assert_eq!(
-                engine.type_text(lesson.typed),
-                lesson.bangla,
-                "lesson {:?}",
-                lesson.typed
-            );
+            let typed = engine.type_text(lesson.typed);
+            if lesson.pick {
+                // Not the first suggestion, but in the list.
+                assert_ne!(typed, lesson.bangla, "lesson {:?}", lesson.typed);
+                let mut conv = super::super::Converter::new(Engine::default());
+                let list = conv.candidates(lesson.typed);
+                assert!(
+                    list.iter().any(|w| w == lesson.bangla),
+                    "lesson {:?}: {list:?}",
+                    lesson.typed
+                );
+            } else {
+                assert_eq!(typed, lesson.bangla, "lesson {:?}", lesson.typed);
+            }
             assert!(!lesson.tip.bn.is_empty() && !lesson.tip.en.is_empty());
         }
     }

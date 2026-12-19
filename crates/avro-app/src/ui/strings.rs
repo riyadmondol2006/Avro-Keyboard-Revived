@@ -650,6 +650,14 @@ pub const SWITCH_BAR_DESC: T = t(
     "The button always shows which language you are typing; click again for English. It turns the Bangla keyboard on by itself if needed.",
 );
 pub const SWITCH_OR_KEYBOARD: T = t("অথবা কি-বোর্ড দিয়ে:", "Or with the keyboard:");
+pub const LESSON_CHOOSE: T = t(
+    "শব্দের তালিকা (ঠিক শব্দটিতে ক্লিক করুন):",
+    "The word list (click the right word):",
+);
+pub const LESSON_PICK_HINT: T = t(
+    "প্রায় হয়ে গেছে! ওপরের তালিকায় «{0}» শব্দটিতে ক্লিক করুন।",
+    "Almost there! Click «{0}» in the list above.",
+);
 pub const SWITCH_OR_KEY: T = t("অথবা এই চাবি:", "Or this key:");
 pub const SWITCH_HOLD_HINT: T = t(
     "প্রথম চাবিটি চেপে ধরে রেখে দ্বিতীয়টি একবার চাপুন।",
