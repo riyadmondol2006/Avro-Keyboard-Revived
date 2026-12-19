@@ -305,6 +305,15 @@ impl Engine {
             // Ctrl+C, Alt+Tab, ... finish the word first.
             return KeyResult::commit_and_pass(self.flush());
         }
+        if self.settings.english_digits
+            && let Some(digit) = english_digit(key)
+        {
+            // Typed by the engine rather than passed on, so it is "1" even
+            // when the system keyboard underneath is not a US one.
+            let mut text = self.flush().unwrap_or_default();
+            text.push(digit);
+            return KeyResult::commit_and_consume(Some(text));
+        }
         let composing = self.is_composing();
         match code {
             KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter => {
@@ -481,6 +490,30 @@ impl Engine {
     }
 }
 
+/// The English digit a digit key types with the "English digits" option:
+/// the top row without Shift or AltGr (those keep their symbols), and the
+/// number pad.
+fn english_digit(key: &KeyInput) -> Option<char> {
+    use KeyCode::*;
+    if key.mods.shift || key.mods.altgr {
+        return None;
+    }
+    let n = match key.code {
+        Digit0 | Numpad0 => 0,
+        Digit1 | Numpad1 => 1,
+        Digit2 | Numpad2 => 2,
+        Digit3 | Numpad3 => 3,
+        Digit4 | Numpad4 => 4,
+        Digit5 | Numpad5 => 5,
+        Digit6 | Numpad6 => 6,
+        Digit7 | Numpad7 => 7,
+        Digit8 | Numpad8 => 8,
+        Digit9 | Numpad9 => 9,
+        _ => return None,
+    };
+    Some(char::from(b'0' + n))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -614,6 +647,63 @@ mod tests {
         ));
         assert!(!r.handled);
         assert_eq!(r.commit.as_deref(), Some("আ"));
+    }
+
+    #[test]
+    fn english_digits_option() {
+        let on = EngineSettings {
+            english_digits: true,
+            ..Default::default()
+        };
+        // Phonetic: a phone number, and a digit right after a word.
+        let mut e = Engine::new(on.clone());
+        assert_eq!(e.type_text("ami 01712-345678"), "আমি 01712-345678");
+        assert_eq!(e.type_text("ami2"), "আমি2");
+        for c in [KeyCode::A, KeyCode::M, KeyCode::I] {
+            e.process_key(&KeyInput::plain(c));
+        }
+        assert_eq!(
+            e.process_key(&KeyInput::plain(KeyCode::Numpad5)),
+            KeyResult::commit_and_consume(Some("আমি5".into()))
+        );
+        assert!(!e.is_composing());
+        // Shift+digit keeps its symbol.
+        assert_eq!(e.type_text("1!"), "1!");
+
+        // Fixed layout: top row and number pad (Bangla number pad on).
+        let mut e = Engine::new(EngineSettings {
+            layout: "probhat".into(),
+            ..on.clone()
+        });
+        e.process_key(&KeyInput::plain(KeyCode::K));
+        assert_eq!(
+            e.process_key(&KeyInput::plain(KeyCode::Digit1)),
+            KeyResult::commit_and_consume(Some("ক1".into()))
+        );
+        assert_eq!(
+            e.process_key(&KeyInput::plain(KeyCode::Numpad2)),
+            KeyResult::commit_and_consume(Some("2".into()))
+        );
+        assert_eq!(e.type_text("1"), "1");
+        // AltGr+1 still types the layout's character.
+        let altgr = KeyInput::new(
+            KeyCode::Digit1,
+            Modifiers {
+                altgr: true,
+                ..Default::default()
+            },
+        );
+        assert!(e.process_key(&altgr).handled);
+        assert_eq!(e.flush().as_deref(), Some("৴"));
+
+        // Off (the default): Bangla digits as before.
+        let mut e = Engine::default();
+        assert_eq!(e.type_text("01712"), "০১৭১২");
+        let mut e = Engine::new(EngineSettings {
+            layout: "probhat".into(),
+            ..Default::default()
+        });
+        assert_eq!(e.type_text("1"), "১");
     }
 
     #[test]

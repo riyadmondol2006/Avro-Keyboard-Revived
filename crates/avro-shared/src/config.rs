@@ -461,6 +461,8 @@ pub(crate) mod tests {
         assert_eq!(partial.ui.language, UiLanguage::English);
         assert!(partial.updates.automatic);
         assert!(partial.typing.suggestions);
+        // Files from 1.0 have no "English digits" switch: off.
+        assert!(!partial.typing.english_digits);
         // Files from 1.0 (no floating bar settings): the bar is on.
         assert!(partial.ui.show_top_bar);
         assert!(partial.ui.start_with_windows);
