@@ -45,7 +45,9 @@ pub mod keysym {
     pub const PAGE_UP: u32 = 0xff55;
     pub const PAGE_DOWN: u32 = 0xff56;
     pub const END: u32 = 0xff57;
+    pub const KP_SPACE: u32 = 0xff80;
     pub const KP_ENTER: u32 = 0xff8d;
+    pub const KP_EQUAL: u32 = 0xffbd;
     pub const KP_MULTIPLY: u32 = 0xffaa;
     pub const KP_ADD: u32 = 0xffab;
     pub const KP_SUBTRACT: u32 = 0xffad;
@@ -57,6 +59,27 @@ pub mod keysym {
     pub const ISO_LEVEL3_SHIFT: u32 = 0xfe03;
     pub const F1: u32 = 0xffbe;
     pub const SPACE: u32 = 0x20;
+}
+
+/// The character the application would type for `keyval`, if any
+/// (letters, digits, punctuation, number-pad keys; not Enter, Tab, arrows).
+pub fn keyval_to_char(keyval: u32) -> Option<char> {
+    use keysym::*;
+    let c = match keyval {
+        0x20..=0x7e | 0xa0..=0xff => char::from_u32(keyval)?,
+        KP_0..=KP_9 => char::from(b'0' + (keyval - KP_0) as u8),
+        KP_DECIMAL => '.',
+        KP_ADD => '+',
+        KP_SUBTRACT => '-',
+        KP_MULTIPLY => '*',
+        KP_DIVIDE => '/',
+        KP_EQUAL => '=',
+        KP_SPACE => ' ',
+        // Unicode key symbols.
+        0x0100_0100..=0x0110_ffff => char::from_u32(keyval - 0x0100_0000)?,
+        _ => return None,
+    };
+    (!c.is_control()).then_some(c)
 }
 
 /// Is `keyval` a modifier key on its own (Shift, Control, Alt, ...)?
@@ -250,5 +273,26 @@ mod tests {
         assert_eq!(k.us_char(), Some('!'));
         assert_eq!(key_input(keysym::KP_0 + 5, 0, false).us_char(), Some('5'));
         assert_eq!(key_input(0xffe1, 0, false).code, KeyCode::Modifier);
+    }
+
+    #[test]
+    fn keyval_chars() {
+        assert_eq!(keyval_to_char('k' as u32), Some('k'));
+        assert_eq!(keyval_to_char(keysym::KP_0 + 5), Some('5'));
+        assert_eq!(keyval_to_char(keysym::KP_ADD), Some('+'));
+        assert_eq!(keyval_to_char(0xa3), Some('£'));
+        assert_eq!(keyval_to_char(0x0100_0985), Some('অ'));
+        for k in [
+            keysym::RETURN,
+            keysym::KP_ENTER,
+            keysym::TAB,
+            keysym::BACKSPACE,
+            keysym::LEFT,
+            keysym::DELETE,
+            keysym::ESCAPE,
+            keysym::ALT_R,
+        ] {
+            assert_eq!(keyval_to_char(k), None, "{k:#x}");
+        }
     }
 }

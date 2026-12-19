@@ -275,6 +275,8 @@ impl EngineObject {
     async fn drop_composition(&self, em: &SignalEmitter<'_>) {
         let had = {
             let mut s = lock(&self.shared);
+            // The release of Right Alt may go to another window.
+            s.altgr_down = false;
             let had = s.engine.is_composing();
             s.engine.reset();
             s.save_choices(false);
@@ -316,6 +318,12 @@ impl EngineObject {
                 handled = true;
             } else if was_composing && key.code != KeyCode::Modifier {
                 // Enter, arrows, Tab...: commit the word, swallow the key.
+                // A key the layout does not map that types a character
+                // (number pad with Bangla digits off, `+` on the number pad)
+                // is swallowed too, so its character goes out with the word.
+                if let (Some(c), Some(ch)) = (commit.as_mut(), ibus::keyval_to_char(keyval)) {
+                    c.push(ch);
+                }
                 handled = true;
             }
         }
@@ -460,6 +468,7 @@ impl EngineObject {
     async fn focus_in(&self, #[zbus(signal_emitter)] em: SignalEmitter<'_>) {
         let props = {
             let mut s = lock(&self.shared);
+            s.altgr_down = false;
             s.reload_if_changed();
             ibus::prop_list(&properties(&s))
         };
