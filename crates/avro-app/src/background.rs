@@ -26,6 +26,10 @@ fn now() -> u64 {
 pub fn check_once(install: bool) {
     let system = std::env::args().any(|a| a == "--system");
     updater::set_system_mode(system);
+    let Some(_lock) = updater::lock() else {
+        log::info!("another update check is running");
+        return;
+    };
     updater::cleanup_previous_update();
     let mut cfg = if system { None } else { Some(Config::load()) };
     let automatic = match &cfg {
