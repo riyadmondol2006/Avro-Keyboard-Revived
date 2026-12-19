@@ -85,21 +85,6 @@ mod win {
         }
     }
 
-    fn focus_child(main: HWND) -> HWND {
-        unsafe {
-            let tid = GetWindowThreadProcessId(main, None);
-            let mut gti = GUITHREADINFO {
-                cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
-                ..Default::default()
-            };
-            if GetGUIThreadInfo(tid, &mut gti).is_ok() && !gti.hwndFocus.0.is_null() {
-                gti.hwndFocus
-            } else {
-                main
-            }
-        }
-    }
-
     fn post(hwnd: HWND, wparam: usize, hkl: isize) {
         unsafe {
             let _ = PostMessageW(
@@ -111,7 +96,7 @@ mod win {
         }
     }
 
-    fn session_switch() -> String {
+    fn session_switch(lang: u16, profile: &windows_core::GUID, extra: u32) -> String {
         unsafe {
             match CoCreateInstance::<_, ITfInputProcessorProfileMgr>(
                 &CLSID_TF_InputProcessorProfiles,
@@ -122,15 +107,32 @@ mod win {
                     "{:?}",
                     mgr.ActivateProfile(
                         TF_PROFILETYPE_INPUTPROCESSOR,
-                        LANGID_BN_BD,
+                        lang,
                         &CLSID_TEXT_SERVICE,
-                        &PROFILE_BN_BD,
+                        profile,
                         HKL::default(),
-                        TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE,
+                        TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE | extra,
                     )
                 ),
                 Err(e) => format!("{e}"),
             }
+        }
+    }
+
+    /// `InstallLayoutOrTip` from input.dll (flags 1 = uninstall).
+    fn layout_or_tip(spec: &str, flags: u32) -> bool {
+        use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+        type F = unsafe extern "system" fn(PCWSTR, u32) -> BOOL;
+        unsafe {
+            let Ok(lib) = LoadLibraryW(w!("input.dll")) else {
+                return false;
+            };
+            let Some(f) = GetProcAddress(lib, windows_core::s!("InstallLayoutOrTip")) else {
+                return false;
+            };
+            let f: F = std::mem::transmute::<unsafe extern "system" fn() -> isize, F>(f);
+            let wide: Vec<u16> = spec.encode_utf16().chain(Some(0)).collect();
+            f(PCWSTR(wide.as_ptr()), flags).as_bool()
         }
     }
 
@@ -147,7 +149,7 @@ mod win {
         let after = hkl_of(main);
         println!(
             "{name}: before {before:08x}, after {after:08x} -> {} ({note})",
-            if after & 0xffff == 0x0845 {
+            if after >> 16 == 0x0409 && matches!(after & 0xffff, 0x0845 | 0x0445) {
                 "WORKS"
             } else {
                 "no"
@@ -175,39 +177,58 @@ mod win {
                 .join(" ")
         );
 
-        for global in [false, true] {
-            if global {
-                set_thread_local_input(false);
-                println!("per-window keyboards now: {:?}", thread_local_input());
-            }
-            let tag = if global { "global" } else { "default" };
-            try_method(&format!("[{tag}] session switch"), |_| session_switch());
-            try_method(&format!("[{tag}] post to window"), |h| {
+        let methods = |tag: &str| {
+            try_method(&format!("[{tag}] session switch bn-BD"), |_| {
+                session_switch(LANGID_BN_BD, &PROFILE_BN_BD, 0)
+            });
+            try_method(
+                &format!("[{tag}] session switch bn-BD, any language"),
+                |_| {
+                    session_switch(
+                        LANGID_BN_BD,
+                        &PROFILE_BN_BD,
+                        TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
+                    )
+                },
+            );
+            try_method(&format!("[{tag}] session switch bn-IN"), |_| {
+                session_switch(LANGID_BN_IN, &PROFILE_BN_IN, 0)
+            });
+            try_method(&format!("[{tag}] post 04090845"), |h| {
                 post(h, 0, BN_BD_OVER_US);
                 String::new()
             });
-            try_method(&format!("[{tag}] post to focused child"), |h| {
-                post(focus_child(h), 0, BN_BD_OVER_US);
+            try_method(&format!("[{tag}] post 04090445"), |h| {
+                post(h, 0, 0x0409_0445);
                 String::new()
             });
             try_method(&format!("[{tag}] post 'next language'"), |h| {
                 let mut seen = Vec::new();
-                for _ in 0..4 {
+                for _ in 0..6 {
                     post(h, 2, 0); // INPUTLANGCHANGE_FORWARD
                     sleep(Duration::from_millis(500));
                     let k = hkl_of(h);
                     seen.push(format!("{k:08x}"));
-                    if k & 0xffff == 0x0845 {
+                    if k >> 16 == 0x0409 && matches!(k & 0xffff, 0x0845 | 0x0445) {
                         break;
                     }
                 }
                 seen.join(",")
             });
-            try_method(&format!("[{tag}] session switch + post"), |h| {
-                let r = session_switch();
-                post(h, 0, BN_BD_OVER_US);
-                r
-            });
+        };
+        methods("as found");
+        // Is Windows' own Bengali INSCRIPT keyboard in the list what stops
+        // the switch? Remove it (only on this test machine) and try again.
+        if list[..n].iter().any(|h| h.0 as usize as u32 == 0x0445_0445) {
+            let removed = layout_or_tip("0445:00000445", 1);
+            println!("removed the INSCRIPT keyboard: {removed}");
+            methods("without INSCRIPT");
+            // Put it back, so the floating-bar test after this one runs on
+            // the machine as it was.
+            println!(
+                "put the INSCRIPT keyboard back: {}",
+                layout_or_tip("0445:00000445", 0)
+            );
         }
         if let Some(v) = original {
             set_thread_local_input(v);
