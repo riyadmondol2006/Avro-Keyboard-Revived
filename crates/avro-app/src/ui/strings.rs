@@ -77,11 +77,11 @@ pub const OPEN_FAILED: T = t(
 
 // ---------------------------------------------------------------- navigation
 
-pub const NAV_PRACTICE: T = t("লিখে দেখুন", "Practice");
+pub const NAV_HOME: T = t("প্রথম পাতা", "Home");
+pub const NAV_PRACTICE: T = t("লিখে শিখুন", "Learn to type");
 pub const NAV_TYPING: T = t("লেখার ধরন", "Typing style");
 pub const NAV_WORDS: T = t("আমার শব্দ", "My words");
 pub const NAV_LOOK: T = t("দেখতে কেমন", "Look");
-pub const NAV_UPDATES: T = t("আপডেট", "Updates");
 pub const NAV_HELP: T = t("সাহায্য", "Help");
 /// The button that switches the interface to the *other* language is always
 /// written in that language, so people who cannot read the current one can
@@ -121,8 +121,8 @@ pub const PRACTICE_BIJOY_NOTE: T = t(
     "Old Bijoy (ANSI) output is on, so your documents need a SutonnyMJ-type font. Here the text is shown as normal (Unicode) Bangla.",
 );
 pub const PRACTICE_FIXED_NOTE: T = t(
-    "আপনি এখন «{0}» লেআউট ব্যবহার করছেন: প্রতিটি চাবি একটি নির্দিষ্ট বাংলা অক্ষর লেখে।",
-    "You are using the “{0}” layout: each key types one fixed Bangla letter.",
+    "আপনি এখন «{0}» কিবোর্ড ব্যবহার করছেন: প্রতিটি চাবি একটি নির্দিষ্ট বাংলা অক্ষর লেখে।",
+    "You are using the {0} keyboard: each key types one fixed Bangla letter.",
 );
 
 // ---------------------------------------------------------------- typing style
@@ -137,14 +137,17 @@ pub const PHONETIC_EXPLAIN: T = t(
     "শব্দটি যেভাবে উচ্চারণ করেন সেভাবে ইংরেজি অক্ষরে লিখুন, বাংলা হয়ে যাবে। যেমন ami লিখলে হয় আমি।",
     "Type a word the way it sounds, using English letters, and it becomes Bangla. For example, ami becomes আমি.",
 );
-pub const FIXED_HEADING: T = t("নির্দিষ্ট কিবোর্ড লেআউট", "Fixed keyboard layouts");
+pub const FIXED_HEADING: T = t(
+    "অন্য কিবোর্ড: প্রতিটি চাবিতে একটি অক্ষর",
+    "Other keyboards: one letter on each key",
+);
 pub const FIXED_EXPLAIN: T = t(
-    "এতে প্রতিটি চাবিতে একটি নির্দিষ্ট বাংলা অক্ষর থাকে। যাঁরা আগে থেকেই প্রভাত বা জাতীয় লেআউটে লিখতে অভ্যস্ত, তাঁদের জন্য।",
-    "Here each key types one fixed Bangla letter. For people who are already used to layouts such as Probhat or National.",
+    "যাঁরা আগে থেকেই প্রভাত, জাতীয় বা অন্য কোনো বাংলা কিবোর্ডে লিখতে অভ্যস্ত, তাঁদের জন্য। এতে প্রতিটি চাবি সবসময় একই বাংলা অক্ষর লেখে।",
+    "For people who already type with Probhat, National or another Bangla keyboard. Each key always types the same Bangla letter.",
 );
 pub const FIXED_NONE: T = t(
-    "এই সংস্করণে এখনো অন্য কোনো লেআউট নেই।",
-    "No other layouts are available in this version yet.",
+    "এই সংস্করণে এখনো অন্য কোনো কিবোর্ড নেই।",
+    "No other keyboards are available in this version yet.",
 );
 pub const FIXED_BY: T = t("তৈরি করেছেন: {0}", "Made by: {0}");
 pub const PHONETIC_HELPERS: T = t("অভ্র ফোনেটিকের সুবিধাগুলো", "Avro Phonetic helpers");
@@ -158,7 +161,10 @@ pub const ADVANCED_NOTE: T = t(
     "এগুলো সাধারণত বদলানোর দরকার হয় না।",
     "You usually do not need to change these.",
 );
-pub const FIXED_RULES_HEADING: T = t("নির্দিষ্ট লেআউটে লেখার নিয়ম", "Rules for fixed layouts");
+pub const FIXED_RULES_HEADING: T = t(
+    "প্রভাত, জাতীয় ইত্যাদি কিবোর্ডের নিয়ম",
+    "Rules for Probhat, National and similar keyboards",
+);
 pub const RESTORE_TYPING: T = t(
     "শুরুর (পরামর্শ দেওয়া) সেটিংসে ফিরে যান",
     "Go back to the recommended settings",
@@ -346,7 +352,7 @@ pub const PREVIEW_HEADING: T = t(
     "While you type, the suggestion list will look like this:",
 );
 pub const OPT_HIGH_CONTRAST: T = t(
-    "উচ্চ কনট্রাস্ট (কালোর ওপর সাদা লেখা)",
+    "কালো পটে সাদা লেখা (খুব স্পষ্ট)",
     "High contrast (white text on black)",
 );
 pub const OPT_HIGH_CONTRAST_DESC: T = t(
@@ -421,24 +427,6 @@ pub const UPDATES_RELEASE_PAGE: T = t("ওয়েবসাইটে বিস�
 
 // ---------------------------------------------------------------- input method
 
-pub const IM_HEADING: T = t("বাংলা লেখা কি চালু আছে?", "Is Bangla typing turned on?");
-pub const IM_CHECKING: T = t("দেখা হচ্ছে…", "Checking…");
-pub const IM_READY: T = t(
-    "অভ্র চালু আছে। আপনি বাংলা লিখতে পারবেন।",
-    "Avro is turned on. You can type in Bangla.",
-);
-pub const IM_NEEDS_ENABLING: T = t(
-    "অভ্র এই কম্পিউটারে বসানো আছে, কিন্তু এখনো চালু করা হয়নি। নিচের বোতামটি চাপুন।",
-    "Avro is installed on this computer but not turned on yet. Press the button below.",
-);
-pub const IM_NOT_INSTALLED: T = t(
-    "অভ্রের কিবোর্ড অংশটি এই কম্পিউটারে পাওয়া যায়নি। অভ্র আবার ইনস্টল করে দেখুন।",
-    "The keyboard part of Avro was not found on this computer. Please install Avro again.",
-);
-pub const IM_UNKNOWN: T = t(
-    "অভ্র চালু আছে কিনা বোঝা গেল না। নিচের বোতাম দিয়ে চালু করে দেখুন।",
-    "Could not tell whether Avro is turned on. Try the button below.",
-);
 pub const IM_ENABLE: T = t("বাংলা লেখা চালু করুন", "Turn on Bangla typing");
 pub const IM_ENABLING: T = t("চালু করা হচ্ছে…", "Turning it on…");
 pub const IM_ENABLE_FAILED: T = t(
@@ -474,7 +462,10 @@ pub const HELP_PRINT_FAILED: T = t(
 );
 pub const HELP_MORE: T = t("আরও সাহায্য", "More help");
 pub const HELP_WELCOME_AGAIN: T = t("শুরুর পরিচিতি আবার দেখুন", "Show the welcome guide again");
-pub const HELP_LOGS: T = t("লগ ফোল্ডার খুলুন", "Open the log folder");
+pub const HELP_LOGS: T = t(
+    "সমস্যার বিবরণের ফোল্ডার খুলুন",
+    "Open the folder with problem reports",
+);
 pub const HELP_LOGS_DESC: T = t(
     "কোনো সমস্যা হলে এই ফোল্ডারের ফাইলগুলো যিনি আপনাকে সাহায্য করছেন তাঁকে পাঠাতে পারেন।",
     "If something goes wrong, you can send the files in this folder to whoever is helping you.",
@@ -547,23 +538,148 @@ pub const WELCOME_PRACTICE_DESC: T =
     t("নিচের ঘরে এটি লিখুন: {0}", "Type this in the box below: {0}");
 pub const WELCOME_FILL_IN: T = t("আমার হয়ে লিখে দিন", "Fill it in for me");
 pub const WELCOME_UPDATES_NOTE: T = t(
-    "অভ্রের নতুন সংস্করণ এলে তা নিজে থেকেই নিরাপদে বসে যাবে। না চাইলে «আপডেট» পাতায় এটি বন্ধ করতে পারেন।",
-    "New versions of Avro install by themselves, safely. If you do not want that, you can turn it off on the “Updates” page.",
+    "অভ্রের নতুন সংস্করণ এলে তা নিজে থেকেই নিরাপদে বসে যাবে। না চাইলে «সাহায্য» পাতায় এটি বন্ধ করতে পারেন।",
+    "New versions of Avro install by themselves, safely. If you do not want that, you can turn it off on the “Help” page.",
 );
 
 // --- Bangla/English switch key ---------------------------------------------
-pub const SWITCH_KEY_HEADING: T = t("বাংলা ↔ ইংরেজি বদলানোর বোতাম", "Key to switch Bangla ↔ English");
+pub const SWITCH_KEY_HEADING: T = t(
+    "বাংলা আর ইংরেজি বদলানোর চাবি",
+    "Key to switch between Bangla and English",
+);
 pub const SWITCH_KEY_NOTE: T = t(
-    "এই বোতাম চাপলে বাংলা আর ইংরেজি লেখার মধ্যে বদল হবে। কম্পিউটারের নিজের বোতামও (যেমন Windows + Space) কাজ করবে।",
+    "এই চাবি চাপলে বাংলা আর ইংরেজি লেখার মধ্যে বদল হবে। কম্পিউটারের নিজের চাবিও (যেমন Windows + Space) কাজ করবে।",
     "Pressing this key switches between Bangla and English typing. Your computer's own shortcut (like Windows + Space) keeps working too.",
 );
-pub const SWITCH_KEY_F12: T = t("F12 (অভ্রের পরিচিত বোতাম)", "F12 (the classic Avro key)");
+pub const SWITCH_KEY_F12: T = t("F12 (অভ্রের পরিচিত চাবি)", "F12 (the classic Avro key)");
 pub const SWITCH_KEY_CTRL_SPACE: T = t("Ctrl + Space", "Ctrl + Space");
 pub const SWITCH_KEY_CTRL_ALT_B: T = t("Ctrl + Alt + B", "Ctrl + Alt + B");
 pub const SWITCH_KEY_NONE: T = t(
-    "কোনোটি নয় (শুধু কম্পিউটারের নিজের বোতাম)",
-    "None (only the computer's own shortcut)",
+    "কোনোটি নয় (শুধু কম্পিউটারের নিজের চাবি)",
+    "None (only the computer's own keys)",
 );
+
+// ---------------------------------------------------------------- home page
+
+pub const VERSION: T = t("সংস্করণ {0}", "Version {0}");
+pub const HOME_READY_TITLE: T = t("বাংলা লেখা চালু আছে", "Bangla typing is ready");
+pub const HOME_READY_DESC: T = t(
+    "যেকোনো প্রোগ্রামে (চিঠি, ফেসবুক, ইমেইল) বাংলা লিখতে পারবেন। কীভাবে বাংলা আর ইংরেজির মধ্যে যাবেন, তা নিচে দেখুন।",
+    "You can type Bangla in any program (letters, Facebook, email). See below how to go between Bangla and English.",
+);
+pub const HOME_OFF_TITLE: T = t("বাংলা লেখা এখনো চালু হয়নি", "Bangla typing is not turned on yet");
+pub const HOME_OFF_DESC: T = t(
+    "নিচের বড় বোতামটি একবার চাপুন। বাকিটা অভ্র নিজেই করে নেবে।",
+    "Press the big button below once. Avro does the rest.",
+);
+pub const HOME_MISSING_TITLE: T = t(
+    "অভ্রের কিবোর্ড অংশটি পাওয়া যায়নি",
+    "The keyboard part of Avro is missing",
+);
+pub const HOME_MISSING_DESC: T = t(
+    "অভ্র আবার ইনস্টল করুন, তারপর এই জানালাটি আবার খুলুন।",
+    "Please install Avro again, then open this window again.",
+);
+pub const HOME_UNKNOWN_TITLE: T = t(
+    "বাংলা লেখা চালু আছে কিনা বোঝা গেল না",
+    "Could not tell whether Bangla typing is on",
+);
+pub const HOME_UNKNOWN_DESC: T = t(
+    "নিচের বড় বোতামটি চেপে চালু করে দেখুন।",
+    "Press the big button below to turn it on.",
+);
+pub const HOME_CHECKING_TITLE: T = t("দেখা হচ্ছে…", "Checking…");
+pub const HOME_CHECKING_DESC: T = t(
+    "বাংলা লেখা চালু আছে কিনা দেখা হচ্ছে। একটু অপেক্ষা করুন।",
+    "Checking whether Bangla typing is on. Please wait a moment.",
+);
+pub const HOME_FALLBACK: T = t(
+    "বোতামে কাজ না হলে কম্পিউটারের কিবোর্ড সেটিংসে «Avro Keyboard Revived» যোগ করুন:",
+    "If the button does not help, add “Avro Keyboard Revived” in the computer's keyboard settings:",
+);
+pub const HOME_LEARN_TITLE: T = t("বাংলা লেখা শিখুন", "Learn to type Bangla");
+pub const HOME_LEARN_DESC: T = t(
+    "ছোট ছোট পাঠে ধাপে ধাপে শিখুন। ভুল হলে কোনো ক্ষতি নেই, আবার লিখলেই হবে।",
+    "Learn step by step with short lessons. Mistakes do no harm: just type again.",
+);
+pub const HOME_LEARN_BUTTON: T = t("লেখা অনুশীলন করুন", "Practise typing");
+pub const HOME_UPDATES_ON: T = t(
+    "নতুন সংস্করণ নিজে থেকেই বসে যায়।",
+    "Updates install by themselves.",
+);
+pub const HOME_UPDATES_OFF: T = t("নিজে থেকে আপডেট এখন বন্ধ আছে।", "Automatic updates are off.");
+pub const HOME_UPDATES_TURN_ON: T = t("চালু করুন", "Turn on");
+
+// ---------------------------------------------------------------- switching keys
+
+pub const SWITCH_TITLE: T = t(
+    "বাংলা আর ইংরেজির মধ্যে যাওয়া",
+    "Going between Bangla and English",
+);
+pub const SWITCH_FIRST_CHOOSE: T = t("প্রথমে «বাংলা» বেছে নিন:", "First, choose Bangla:");
+pub const SWITCH_THEN_TOGGLE: T = t(
+    "তারপর বাংলা আর ইংরেজির মধ্যে যেতে চাপুন:",
+    "Then press this to go between Bangla and English:",
+);
+pub const SWITCH_SYSTEM: T = t(
+    "বাংলা আর ইংরেজির মধ্যে যেতে চাপুন:",
+    "To go between Bangla and English, press:",
+);
+pub const SWITCH_OR_KEY: T = t("অথবা এই চাবি:", "Or this key:");
+pub const SWITCH_HOLD_HINT: T = t(
+    "প্রথম চাবিটি চেপে ধরে রেখে দ্বিতীয়টি একবার চাপুন।",
+    "Hold down the first key, then press the second one once.",
+);
+
+// ---------------------------------------------------------------- lessons
+
+pub const LEARN_LESSONS: T = t("ধাপে ধাপে পাঠ", "Lessons");
+pub const LEARN_FREE: T = t("নিজের মতো লিখুন", "Free typing");
+pub const LESSON_OF: T = t("পাঠ {0}/{1}", "Lesson {0} of {1}");
+pub const LESSON_TYPE_THIS: T = t("এই ইংরেজি অক্ষরগুলো লিখুন:", "Type these English letters:");
+pub const LESSON_INPUT_LABEL: T = t("এখানে লিখুন", "Type here");
+pub const LESSON_RESULT: T = t("বাংলায় হলো:", "In Bangla:");
+pub const LESSON_CORRECT: T = t("সঠিক হয়েছে!", "Correct!");
+pub const LESSON_CORRECT_NEXT: T = t(
+    "দারুণ! এবার «পরের পাঠ» চাপুন।",
+    "Well done! Now press “Next lesson”.",
+);
+pub const LESSON_NOT_YET: T = t(
+    "এখনো মেলেনি। ওপরের অক্ষরগুলোর সাথে মিলিয়ে দেখুন: ছোট হাতের আর বড় হাতের অক্ষর আলাদা।",
+    "Not yet. Compare with the letters above: small and capital letters are different.",
+);
+pub const LESSON_NEXT: T = t("পরের পাঠ", "Next lesson");
+pub const LESSON_PREV: T = t("আগের পাঠ", "Previous lesson");
+pub const LESSON_ALL_DONE: T = t(
+    "সব পাঠ শেষ! এখন নিজের মতো লিখে দেখুন।",
+    "All lessons done! Now try typing on your own.",
+);
+pub const LESSON_START_OVER: T = t("আবার প্রথম থেকে", "Start again");
+pub const LESSON_PHONETIC_ONLY: T = t(
+    "এই পাঠগুলো অভ্র ফোনেটিকের জন্য। আপনি এখন «{0}» কিবোর্ড ব্যবহার করছেন, তাই অন্য প্রোগ্রামে চাবিগুলো অন্য অক্ষর লিখবে।",
+    "These lessons teach Avro Phonetic. You are using the {0} keyboard, so in other programs the keys type other letters.",
+);
+
+// ---------------------------------------------------------------- keyboard pictures
+
+pub const PICTURE_TITLE: T = t(
+    "«{0}» কিবোর্ডে কোন চাবিতে কোন অক্ষর",
+    "Where the letters are on the {0} keyboard",
+);
+pub const PICTURE_HOW: T = t(
+    "প্রতিটি চাবির নিচের বাংলা অক্ষরটি চাবি চাপলেই আসে। ওপরের ডান দিকের বাংলা অক্ষরটির জন্য Shift চেপে ধরে চাবিটি চাপুন।",
+    "The Bangla letter at the bottom of a key comes when you press it. For the Bangla letter at the top right, hold Shift and press the key.",
+);
+
+// ---------------------------------------------------------------- confirmations, about
+
+pub const RESTORE_CONFIRM: T = t(
+    "লেখার সব সেটিংস শুরুর মতো হয়ে যাবে। আপনি কি নিশ্চিত?",
+    "All typing settings will go back to the recommended ones. Are you sure?",
+);
+pub const RESTORE_YES: T = t("হ্যাঁ, শুরুর মতো করুন", "Yes, go back");
+pub const RESTORE_NO: T = t("না, যেমন আছে থাক", "No, keep mine");
+pub const ABOUT_HEADING: T = t("অভ্র সম্পর্কে ও আপডেট", "About and updates");
 
 #[cfg(test)]
 mod tests {

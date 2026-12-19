@@ -1,13 +1,14 @@
-//! Practice page: type English letters, see Bangla, copy it.
+//! "Learn to type" page: guided lessons, or a free practice box (type
+//! English letters, see Bangla, copy it).
 
 use avro_core::PHONETIC_LAYOUT_ID;
-use iced::widget::{button, column, container, row};
+use iced::widget::{button, column, container, row, text_input};
 use iced::{Alignment, Element, Length};
 
 use super::strings as s;
 use super::style::{self, NoticeKind};
 use super::widgets::{self as w, Ui};
-use super::{App, Message};
+use super::{App, LearnMode, Message, PRACTICE_INPUT, lessons, typing};
 
 /// Example sentences (spelled so that the plain conversion is correct Bangla).
 pub const EXAMPLES: [&str; 4] = [
@@ -18,11 +19,57 @@ pub const EXAMPLES: [&str; 4] = [
 ];
 
 pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
-    let mut col = column![
-        w::h1(ui, ui.t(s::NAV_PRACTICE)),
-        w::muted(ui, ui.t(s::PRACTICE_INTRO))
-    ]
-    .spacing(ui.gap(18.0));
+    let mode = app.learn_mode;
+    let tabs = w::segments(
+        ui,
+        vec![
+            (
+                s::LEARN_LESSONS,
+                mode == LearnMode::Lessons,
+                Message::LearnMode(LearnMode::Lessons),
+            ),
+            (
+                s::LEARN_FREE,
+                mode == LearnMode::Free,
+                Message::LearnMode(LearnMode::Free),
+            ),
+        ],
+    );
+    let mut col = column![w::h1(ui, ui.t(s::NAV_PRACTICE)), tabs].spacing(ui.gap(18.0));
+    match mode {
+        LearnMode::Lessons => {
+            if let Some(name) = fixed_layout_name(app, ui) {
+                col = col.push(w::notice(
+                    ui,
+                    NoticeKind::Info,
+                    ui.fill(s::LESSON_PHONETIC_ONLY, &[&name]),
+                    None,
+                ));
+            }
+            col.push(lessons::view(app, ui)).into()
+        }
+        LearnMode::Free => free(app, ui, col),
+    }
+}
+
+/// Name of the fixed keyboard in use, if not Avro Phonetic.
+fn fixed_layout_name(app: &App, ui: Ui) -> Option<String> {
+    let id = app.config.typing.layout.as_str();
+    if id == PHONETIC_LAYOUT_ID {
+        return None;
+    }
+    app.layouts
+        .iter()
+        .find(|l| l.id == id)
+        .map(|l| typing::display_name(ui, l))
+}
+
+fn free<'a>(
+    app: &'a App,
+    ui: Ui,
+    mut col: iced::widget::Column<'a, Message>,
+) -> Element<'a, Message> {
+    col = col.push(w::muted(ui, ui.t(s::PRACTICE_INTRO)));
     if let Some(note) = layout_note(app, ui) {
         col = col.push(note);
     }
@@ -68,7 +115,7 @@ fn layout_note<'a>(app: &'a App, ui: Ui) -> Option<Element<'a, Message>> {
         return Some(w::notice(
             ui,
             NoticeKind::Info,
-            ui.fill(s::PRACTICE_FIXED_NOTE, &[&layout.name]),
+            ui.fill(s::PRACTICE_FIXED_NOTE, &[&typing::display_name(ui, layout)]),
             None,
         ));
     }
@@ -79,15 +126,24 @@ fn layout_note<'a>(app: &'a App, ui: Ui) -> Option<Element<'a, Message>> {
 /// welcome guide.
 pub fn practice_box(app: &App, ui: Ui) -> Element<'_, Message> {
     let p = &app.practice;
-    let input = w::labelled_input(
-        ui,
-        ui.t(s::PRACTICE_INPUT_LABEL),
-        ui.t(s::PRACTICE_PLACEHOLDER),
-        &p.input,
-        Message::PracticeInput,
-        None,
-        ui.body() * 1.3,
-    );
+    let input = column![
+        w::bold(ui.t(s::PRACTICE_INPUT_LABEL), ui.body()).color(ui.c.text),
+        text_input(ui.t(s::PRACTICE_PLACEHOLDER), &p.input)
+            .id(PRACTICE_INPUT)
+            .on_input(Message::PracticeInput)
+            .size(ui.body() * 1.3)
+            .font(w::font_for(
+                if p.input.is_empty() {
+                    ui.t(s::PRACTICE_PLACEHOLDER)
+                } else {
+                    &p.input
+                },
+                false,
+            ))
+            .padding(ui.gap(14.0))
+            .style(style::input(ui.c)),
+    ]
+    .spacing(ui.gap(8.0));
     let output_text = if p.output.trim().is_empty() {
         w::txt(ui.t(s::PRACTICE_OUTPUT_EMPTY), ui.body()).color(ui.c.muted)
     } else {

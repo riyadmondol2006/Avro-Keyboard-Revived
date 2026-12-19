@@ -9,7 +9,7 @@ use iced::{Alignment, Element, Length};
 use super::strings as s;
 use super::style::{self, NoticeKind};
 use super::widgets::{self as w, Ui};
-use super::{App, Message, WELCOME_SENTENCE, Welcome, help, look, practice, typing};
+use super::{App, Message, WELCOME_SENTENCE, Welcome, home, look, practice, switching, typing};
 
 pub fn view(app: &App, welcome: Welcome, ui: Ui) -> Element<'_, Message> {
     let step = welcome.step.min(Welcome::STEPS - 1);
@@ -64,8 +64,8 @@ pub fn view(app: &App, welcome: Welcome, ui: Ui) -> Element<'_, Message> {
         1 => look::text_size_choices(app, ui),
         2 => typing::layout_choices(app, ui),
         3 => column![
-            help::input_method(app, ui),
-            w::card(ui, help::how_to_switch(ui))
+            home::status_card(app, ui),
+            w::card(ui, switching::view(app, ui))
         ]
         .spacing(ui.gap(20.0))
         .into(),

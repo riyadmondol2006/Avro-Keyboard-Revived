@@ -1,5 +1,5 @@
-//! Updates page: automatic updates switch, "Check now", install with a
-//! progress bar.
+//! "About and updates" (part of the help page): the version, the automatic
+//! updates switch, "Check now", install with a progress bar.
 
 use iced::widget::{column, progress_bar};
 use iced::{Element, Length};
@@ -29,11 +29,11 @@ pub fn short_notes(notes: &str, max_lines: usize) -> String {
     out
 }
 
-pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
+pub fn section(app: &App, ui: Ui) -> Element<'_, Message> {
     let (title, desc) = Flag::AutoUpdate.texts();
     let version = ui.num(avro_shared::VERSION);
     let mut col = column![
-        w::h1(ui, ui.t(s::NAV_UPDATES)),
+        w::h2(ui, ui.t(s::ABOUT_HEADING)),
         w::body(ui, ui.fill(s::UPDATES_VERSION, &[&version])),
         w::toggle(
             ui,
@@ -129,7 +129,7 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
             ));
         }
     }
-    col = col.push(w::card(ui, check));
+    col = col.push(check);
     col.into()
 }
 

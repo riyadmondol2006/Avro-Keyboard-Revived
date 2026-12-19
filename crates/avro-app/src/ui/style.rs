@@ -240,6 +240,98 @@ pub fn candidate_selected(c: Colors) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
+/// The big status card on the home page: a thick border in the colour of
+/// the status (the icon and the title say the same in words and shape).
+pub fn status_card(c: Colors, kind: NoticeKind) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(c.surface.into()),
+        text_color: Some(c.text),
+        border: border(
+            status_colors(c, kind).0,
+            if c.high_contrast { 4.0 } else { 3.0 },
+            RADIUS * 1.4,
+        ),
+        ..Default::default()
+    }
+}
+
+/// (circle colour, glyph colour) of the round status icons.
+pub fn status_colors(c: Colors, kind: NoticeKind) -> (Color, Color) {
+    if c.high_contrast {
+        return match kind {
+            NoticeKind::Ok => (c.focus, c.on_primary),
+            _ => (c.text, c.bg),
+        };
+    }
+    match kind {
+        NoticeKind::Ok => (c.primary, c.on_primary),
+        NoticeKind::Warning => (color!(0xA15C00), color!(0xFFFFFF)),
+        NoticeKind::Error => (c.danger, c.on_danger),
+        NoticeKind::Info => (c.info_fg, color!(0xFFFFFF)),
+    }
+}
+
+/// A key of the keyboard: the dark lower edge (outer box)...
+pub fn keycap_edge(c: Colors) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(
+            if c.high_contrast {
+                c.text
+            } else {
+                color!(0x8A8E93)
+            }
+            .into(),
+        ),
+        border: border(Color::TRANSPARENT, 0.0, 9.0),
+        ..Default::default()
+    }
+}
+
+/// ...and its face, with the key name on it.
+pub fn keycap_face(c: Colors) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(
+            if c.high_contrast {
+                c.bg
+            } else {
+                color!(0xFBFAF7)
+            }
+            .into(),
+        ),
+        text_color: Some(c.text),
+        border: border(
+            if c.high_contrast {
+                c.text
+            } else {
+                color!(0x6B6F73)
+            },
+            2.0,
+            9.0,
+        ),
+        ..Default::default()
+    }
+}
+
+/// The letters to type in a lesson.
+pub fn target_box(c: Colors) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(c.surface_selected.into()),
+        text_color: Some(c.text),
+        border: border(c.primary, if c.high_contrast { 3.0 } else { 2.0 }, RADIUS),
+        ..Default::default()
+    }
+}
+
+/// White frame around a keyboard picture (white in both themes, so the
+/// picture's own white background looks intended).
+pub fn picture_frame(c: Colors) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Color::WHITE.into()),
+        border: border(c.border, c.line(), RADIUS),
+        ..Default::default()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeKind {
     Ok,
@@ -460,6 +552,23 @@ pub fn choice_button(
     }
 }
 
+/// Big buttons that work like tabs. The chosen one is filled and carries
+/// a tick (see `widgets::segments`), so the state never depends on colour
+/// alone.
+pub fn segment_button(
+    c: Colors,
+    selected: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        if selected {
+            let mut s = primary_button(c)(theme, button::Status::Active);
+            s.border = border(c.primary, 0.0, RADIUS);
+            return s;
+        }
+        secondary_button(c)(theme, status)
+    }
+}
+
 /// Example chips in the practice page.
 pub fn chip_button(c: Colors) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
@@ -617,6 +726,21 @@ mod tests {
                 (c.info_fg, c.info_bg),
                 (c.warn_fg, c.warn_bg),
                 (c.primary, c.surface),
+                // Lesson target box and key caps.
+                (c.text, c.surface_selected),
+                (
+                    c.text,
+                    if c.high_contrast {
+                        c.bg
+                    } else {
+                        color!(0xFBFAF7)
+                    },
+                ),
+                // Round status icons (glyph on circle).
+                status_colors(c, NoticeKind::Ok),
+                status_colors(c, NoticeKind::Warning),
+                status_colors(c, NoticeKind::Error),
+                status_colors(c, NoticeKind::Info),
                 // Disabled primary button.
                 (
                     c.muted,
