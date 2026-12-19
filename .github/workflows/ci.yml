@@ -60,7 +60,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build text service
-        run: cargo build --release -p avro-tsf --example e2e_notepad
+        run: cargo build --release -p avro-tsf --lib --example e2e_notepad
       - name: Register
         shell: pwsh
         run: |
