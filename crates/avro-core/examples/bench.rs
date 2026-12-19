@@ -46,12 +46,13 @@ fn main() {
                 worst = (us, w.chars().take(i + 1).collect());
             }
         }
+        // Count before flush(), which ends the word and clears the list.
+        let candidates = e.candidates().len();
         e.flush();
         let p = avro_core::regex_builder::build(w).unwrap_or_default();
         println!(
-            "{w:>20}: pattern {:>7} bytes, {} candidates",
-            p.len(),
-            e.candidates().len()
+            "{w:>20}: pattern {:>7} bytes, {candidates} candidates",
+            p.len()
         );
     }
     println!(
