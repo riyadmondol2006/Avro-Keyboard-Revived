@@ -29,8 +29,8 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::System::Variant::{VARIANT, VT_UNKNOWN};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-    SendInput, VIRTUAL_KEY,
+    GetKeyboardLayoutNameW, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+    KEYEVENTF_EXTENDEDKEY, SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -213,7 +213,13 @@ impl TextService {
     fn would_eat(&self, key: &KeyInput) -> bool {
         let e = self.engine.borrow();
         if e.mode() == InputMode::English {
-            return false;
+            // Normally English keys go straight to the program. But when
+            // one of Windows' own Bangla layouts is underneath (switching
+            // languages can do that), they would type Bangla letters:
+            // English mode must always type English.
+            return !key.mods.has_shortcut_modifier()
+                && key.us_char().is_some()
+                && bangla_layout_underneath();
         }
         let composing = e.is_composing();
         match key.code {
@@ -239,6 +245,18 @@ impl TextService {
             _ => true,
         }
     }
+}
+
+/// Is one of Windows' own Bangla keyboard layouts (INSCRIPT, Bangladesh)
+/// active under the input method? Layout ids end in the layout's language.
+fn bangla_layout_underneath() -> bool {
+    let mut name = [0u16; 9];
+    if unsafe { GetKeyboardLayoutNameW(&mut name) }.is_err() {
+        return false;
+    }
+    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    let id = u32::from_str_radix(&String::from_utf16_lossy(&name[..len]), 16).unwrap_or(0);
+    matches!(id & 0xffff, 0x0445 | 0x0845)
 }
 
 impl Default for TextService {
@@ -1069,6 +1087,15 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 return Ok(BOOL(0));
             };
             if !self.may_type_into(&ctx) {
+                return Ok(BOOL(0));
+            }
+            if self.engine.borrow().mode() == InputMode::English {
+                // English mode over a Bangla layout: type the English letter.
+                if let Some(c) = key.us_char() {
+                    self.apply(&ctx, Some(c.to_string()), true);
+                    self.eaten.borrow_mut().insert(wparam.0);
+                    return Ok(BOOL(1));
+                }
                 return Ok(BOOL(0));
             }
             if !self.choices_loaded.replace(true) {
