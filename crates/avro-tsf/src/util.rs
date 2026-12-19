@@ -106,10 +106,29 @@ pub fn variant_as_i4(v: &VARIANT) -> Option<i32> {
     }
 }
 
-/// `CoTaskMemFree` from ole32.dll. The `windows` crate binds it to
-/// combase.dll, which Windows 7 does not have (a call there would end the
-/// program being typed in); ole32.dll has it on every Windows version.
+/// `CoTaskMemFree` from ole32.dll, looked up at run time.
+///
+/// The `windows` crate declares it in combase.dll, which Windows 7 does not
+/// have (a call there would end the program being typed in). A static
+/// import from ole32.dll is not enough: the linker merges both declarations
+/// of the same name and keeps combase's. ole32.dll is already loaded in
+/// every program that uses text services.
 pub unsafe fn co_task_mem_free(p: *const core::ffi::c_void) {
-    windows_core::link!("ole32.dll" "system" fn CoTaskMemFree(pv: *const core::ffi::c_void));
-    unsafe { CoTaskMemFree(p) }
+    use std::sync::OnceLock;
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    type FreeFn = unsafe extern "system" fn(*const core::ffi::c_void);
+    static FREE: OnceLock<Option<FreeFn>> = OnceLock::new();
+    let free = *FREE.get_or_init(|| unsafe {
+        let ole32 = LoadLibraryW(windows_core::w!("ole32.dll")).ok()?;
+        let f = GetProcAddress(ole32, windows_core::s!("CoTaskMemFree"))?;
+        Some(std::mem::transmute::<
+            unsafe extern "system" fn() -> isize,
+            FreeFn,
+        >(f))
+    });
+    if let Some(free) = free
+        && !p.is_null()
+    {
+        unsafe { free(p) }
+    }
 }
