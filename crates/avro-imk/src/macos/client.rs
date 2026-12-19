@@ -22,10 +22,11 @@
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{msg_send, AnyThread};
+use objc2::{AnyThread, msg_send};
 use objc2_app_kit::{NSMarkedClauseSegmentAttributeName, NSUnderlineStyleAttributeName};
 use objc2_foundation::{
-    NSAttributedString, NSDictionary, NSNotFound, NSNumber, NSPoint, NSRange, NSRect, NSSize, NSString,
+    NSAttributedString, NSDictionary, NSNotFound, NSNumber, NSPoint, NSRange, NSRect, NSSize,
+    NSString,
 };
 
 use super::controller::Controller;
@@ -80,53 +81,75 @@ pub fn set_marked_text(controller: &Controller, client: &AnyObject, text: &str) 
     } else {
         let attrs = marked_attributes(controller, NSRange::new(0, len));
         // SAFETY: the attribute dictionary holds valid NSAttributedString keys/values.
-        let a = unsafe { NSAttributedString::initWithString_attributes(NSAttributedString::alloc(), &s, Some(&attrs)) };
+        let a = unsafe {
+            NSAttributedString::initWithString_attributes(
+                NSAttributedString::alloc(),
+                &s,
+                Some(&attrs),
+            )
+        };
         send_marked(client, &a, len);
     }
 }
 
 fn send_marked(client: &AnyObject, string: &AnyObject, len: usize) {
     // SAFETY: IMKTextInput method; `string` may be an NSString or NSAttributedString.
-    objc_call("setMarkedText:selectionRange:replacementRange:", || unsafe {
-        let _: () = msg_send![
-            client,
-            setMarkedText: string,
-            selectionRange: NSRange::new(len, 0),
-            replacementRange: not_found()
-        ];
-    });
+    objc_call(
+        "setMarkedText:selectionRange:replacementRange:",
+        || unsafe {
+            let _: () = msg_send![
+                client,
+                setMarkedText: string,
+                selectionRange: NSRange::new(len, 0),
+                replacementRange: not_found()
+            ];
+        },
+    );
 }
 
 /// The attributes InputMethodKit wants for marked text (underline + clause
 /// segment), with a hand-made fallback.
-fn marked_attributes(controller: &Controller, range: NSRange) -> Retained<NSDictionary<NSString, AnyObject>> {
+fn marked_attributes(
+    controller: &Controller,
+    range: NSRange,
+) -> Retained<NSDictionary<NSString, AnyObject>> {
     // SAFETY: `markForStyle:atRange:` returns an NSDictionary (or nil).
-    let dict: Option<Retained<NSDictionary<NSString, AnyObject>>> = objc_call("markForStyle:atRange:", || unsafe {
-        msg_send![controller, markForStyle: TSM_HILITE_CONVERTED_TEXT, atRange: range]
-    })
-    .flatten();
+    let dict: Option<Retained<NSDictionary<NSString, AnyObject>>> =
+        objc_call("markForStyle:atRange:", || unsafe {
+            msg_send![controller, markForStyle: TSM_HILITE_CONVERTED_TEXT, atRange: range]
+        })
+        .flatten();
     if let Some(d) = dict {
         return d;
     }
     let underline = NSNumber::new_isize(1); // NSUnderlineStyleSingle
     let segment = NSNumber::new_isize(0);
     // SAFETY: AppKit attribute name constants.
-    let (k1, k2) = unsafe { (NSUnderlineStyleAttributeName, NSMarkedClauseSegmentAttributeName) };
+    let (k1, k2) = unsafe {
+        (
+            NSUnderlineStyleAttributeName,
+            NSMarkedClauseSegmentAttributeName,
+        )
+    };
     NSDictionary::from_slices(&[k1, k2], &[underline.as_ref(), segment.as_ref()])
 }
 
 /// Screen rectangle of the line at the start of the marked text (or the
 /// caret), in Cocoa screen coordinates (origin bottom-left).
 pub fn caret_rect(client: &AnyObject) -> Option<NSRect> {
-    let empty = |r: &NSRect| r.origin.x == 0.0 && r.origin.y == 0.0 && r.size.width == 0.0 && r.size.height == 0.0;
+    let empty = |r: &NSRect| {
+        r.origin.x == 0.0 && r.origin.y == 0.0 && r.size.width == 0.0 && r.size.height == 0.0
+    };
     let usable = |r: &NSRect| !empty(r) && r.origin.x.is_finite() && r.origin.y.is_finite();
     let mut rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0));
     let rect_ptr: *mut NSRect = &mut rect;
     // SAFETY: IMKTextInput method; `lineRect` is a valid out pointer.
-    objc_call("attributesForCharacterIndex:lineHeightRectangle:", || unsafe {
-        let _: Option<Retained<AnyObject>> =
-            msg_send![client, attributesForCharacterIndex: 0usize, lineHeightRectangle: rect_ptr];
-    });
+    objc_call(
+        "attributesForCharacterIndex:lineHeightRectangle:",
+        || unsafe {
+            let _: Option<Retained<AnyObject>> = msg_send![client, attributesForCharacterIndex: 0usize, lineHeightRectangle: rect_ptr];
+        },
+    );
     if usable(&rect) {
         return Some(rect);
     }
@@ -134,7 +157,11 @@ pub fn caret_rect(client: &AnyObject) -> Option<NSRect> {
     // SAFETY: IMKTextInput methods; `actualRange` may be NULL.
     let r: NSRect = objc_call("firstRectForCharacterRange:actualRange:", || unsafe {
         let sel: NSRange = msg_send![client, selectedRange];
-        let range = if sel.location == NSNotFound as usize { NSRange::new(0, 0) } else { sel };
+        let range = if sel.location == NSNotFound as usize {
+            NSRange::new(0, 0)
+        } else {
+            sel
+        };
         msg_send![client, firstRectForCharacterRange: range, actualRange: std::ptr::null_mut::<NSRange>()]
     })?;
     usable(&r).then_some(r)

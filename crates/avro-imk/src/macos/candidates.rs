@@ -10,11 +10,12 @@ use std::cell::RefCell;
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSAttributedStringNSStringDrawing, NSBackingStoreType, NSBezierPath, NSColor, NSEvent, NSFont,
-    NSFontAttributeName, NSForegroundColorAttributeName, NSPanel, NSPopUpMenuWindowLevel, NSResponder, NSScreenSaverWindowLevel,
-    NSScreen, NSView, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSFontAttributeName, NSForegroundColorAttributeName, NSPanel, NSPopUpMenuWindowLevel,
+    NSResponder, NSScreen, NSScreenSaverWindowLevel, NSView, NSWindowAnimationBehavior,
+    NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSAttributedString, NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
@@ -36,7 +37,12 @@ pub struct PanelContent {
 
 /// Fonts that contain Bangla, best first. The system font falls back to a
 /// Bangla font by itself, so it is the last resort.
-const BANGLA_FONTS: [&str; 4] = ["KohinoorBangla-Regular", "Kohinoor Bangla", "BanglaSangamMN", "Bangla Sangam MN"];
+const BANGLA_FONTS: [&str; 4] = [
+    "KohinoorBangla-Regular",
+    "Kohinoor Bangla",
+    "BanglaSangamMN",
+    "Bangla Sangam MN",
+];
 
 fn bangla_font(points: f64) -> Retained<NSFont> {
     for name in BANGLA_FONTS {
@@ -98,7 +104,11 @@ fn attributed(text: &str, font: &NSFont, color: &NSColor) -> Retained<NSAttribut
             &[NSFontAttributeName, NSForegroundColorAttributeName],
             &[font.as_ref(), color.as_ref()],
         );
-        NSAttributedString::initWithString_attributes(NSAttributedString::alloc(), &NSString::from_str(text), Some(&attrs))
+        NSAttributedString::initWithString_attributes(
+            NSAttributedString::alloc(),
+            &NSString::from_str(text),
+            Some(&attrs),
+        )
     }
 }
 
@@ -130,11 +140,20 @@ impl Prepared {
         let pad_y = 5.0;
         let row_pad_y = (points * 0.2).round().max(2.0);
 
-        let hint = c.hint.as_deref().filter(|h| !h.is_empty()).map(|h| attributed(h, &hint_font, &theme.hint));
+        let hint = c
+            .hint
+            .as_deref()
+            .filter(|h| !h.is_empty())
+            .map(|h| attributed(h, &hint_font, &theme.hint));
         let items: Vec<_> = c
             .items
             .iter()
-            .map(|s| (attributed(s, &font, &theme.text), attributed(s, &font, &theme.selected_text)))
+            .map(|s| {
+                (
+                    attributed(s, &font, &theme.text),
+                    attributed(s, &font, &theme.selected_text),
+                )
+            })
             .collect();
 
         let mut width: f64 = 0.0;
@@ -186,7 +205,10 @@ impl Prepared {
         let inset = t.border_width / 2.0;
         let frame = NSRect::new(
             NSPoint::new(bounds.origin.x + inset, bounds.origin.y + inset),
-            NSSize::new(bounds.size.width - 2.0 * inset, bounds.size.height - 2.0 * inset),
+            NSSize::new(
+                bounds.size.width - 2.0 * inset,
+                bounds.size.height - 2.0 * inset,
+            ),
         );
         let bg = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(frame, 8.0, 8.0);
         t.background.setFill();
@@ -196,7 +218,10 @@ impl Prepared {
             hint.drawAtPoint(NSPoint::new(self.pad_x, self.pad_y));
             // Thin separator under the typed letters.
             let y = self.pad_y + self.hint_height - 2.0;
-            let line = NSRect::new(NSPoint::new(self.pad_x / 2.0, y), NSSize::new(bounds.size.width - self.pad_x, 1.0));
+            let line = NSRect::new(
+                NSPoint::new(self.pad_x / 2.0, y),
+                NSSize::new(bounds.size.width - self.pad_x, 1.0),
+            );
             t.border.setFill();
             NSBezierPath::fillRect(line);
         }
@@ -324,7 +349,11 @@ fn create(mtm: MainThreadMarker) -> Window {
     // SAFETY: NSView's designated initializer.
     let view: Retained<CandidateView> = unsafe { msg_send![super(view), initWithFrame: rect] };
     panel.setContentView(Some(&view));
-    Window { panel, view, shown: None }
+    Window {
+        panel,
+        view,
+        shown: None,
+    }
 }
 
 /// Where to put a panel of `size` for a caret line rectangle `caret`
@@ -333,7 +362,10 @@ fn create(mtm: MainThreadMarker) -> Window {
 fn place(mtm: MainThreadMarker, caret: NSRect, size: NSSize, pad_x: f64) -> NSPoint {
     let screens = NSScreen::screens(mtm);
     let contains = |r: NSRect, p: NSPoint| {
-        p.x >= r.origin.x && p.x <= r.origin.x + r.size.width && p.y >= r.origin.y && p.y <= r.origin.y + r.size.height
+        p.x >= r.origin.x
+            && p.x <= r.origin.x + r.size.width
+            && p.y >= r.origin.y
+            && p.y <= r.origin.y + r.size.height
     };
     let visible = screens
         .iter()
@@ -358,7 +390,9 @@ fn place(mtm: MainThreadMarker, caret: NSRect, size: NSSize, pad_x: f64) -> NSPo
 /// Show (or update) the window for `content` next to `caret`.
 pub fn show(mtm: MainThreadMarker, content: PanelContent, caret: Option<NSRect>) {
     WINDOW.with(|w| {
-        let Ok(mut slot) = w.try_borrow_mut() else { return };
+        let Ok(mut slot) = w.try_borrow_mut() else {
+            return;
+        };
         let win = slot.get_or_insert_with(|| create(mtm));
         let prepared = Prepared::new(&content);
         let size = prepared.size;
@@ -384,7 +418,9 @@ pub fn show(mtm: MainThreadMarker, content: PanelContent, caret: Option<NSRect>)
 /// Hide the window (if shown).
 pub fn hide() {
     WINDOW.with(|w| {
-        let Ok(mut slot) = w.try_borrow_mut() else { return };
+        let Ok(mut slot) = w.try_borrow_mut() else {
+            return;
+        };
         if let Some(win) = slot.as_mut()
             && win.shown.take().is_some()
         {

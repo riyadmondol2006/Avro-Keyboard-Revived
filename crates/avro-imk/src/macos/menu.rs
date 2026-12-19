@@ -9,16 +9,16 @@
 use std::process::Command;
 
 use avro_core::engine::InputMode;
-use avro_core::{fixed, PHONETIC_LAYOUT_ID};
+use avro_core::{PHONETIC_LAYOUT_ID, fixed};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
-use objc2::{msg_send, sel, ClassType, MainThreadMarker, MainThreadOnly, Message};
+use objc2::{ClassType, MainThreadMarker, MainThreadOnly, Message, msg_send, sel};
 use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuItem};
-use objc2_foundation::{ns_string, NSDictionary, NSString};
+use objc2_foundation::{NSDictionary, NSString, ns_string};
 use objc2_input_method_kit::kIMKCommandMenuItemName;
 
 use super::state::with_state;
-use crate::text::{Texts, MAIN_APP_PATH};
+use crate::text::{MAIN_APP_PATH, Texts};
 
 fn item(mtm: MainThreadMarker, title: &str, action: Sel) -> Retained<NSMenuItem> {
     // SAFETY: `action` names a method of our input controller.
@@ -33,13 +33,21 @@ fn item(mtm: MainThreadMarker, title: &str, action: Sel) -> Retained<NSMenuItem>
 }
 
 fn check(item: &NSMenuItem, on: bool) {
-    item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
+    item.setState(if on {
+        NSControlStateValueOn
+    } else {
+        NSControlStateValueOff
+    });
 }
 
 /// Layout ids in menu order; an item's tag is its index here.
 fn layout_ids() -> Vec<(String, String)> {
     let mut v = vec![(PHONETIC_LAYOUT_ID.to_string(), String::new())];
-    v.extend(fixed::builtin_layouts().iter().map(|l| (l.id.clone(), l.name.clone())));
+    v.extend(
+        fixed::builtin_layouts()
+            .iter()
+            .map(|l| (l.id.clone(), l.name.clone())),
+    );
     v
 }
 
@@ -51,9 +59,21 @@ pub fn build(mtm: MainThreadMarker) -> Retained<NSMenu> {
             let _ = s.reload_if_changed();
         }
         let st = s.engine.settings();
-        (s.engine.mode() == InputMode::Bangla, st.layout.clone(), st.suggestions, s.config().ui.language)
+        (
+            s.engine.mode() == InputMode::Bangla,
+            st.layout.clone(),
+            st.suggestions,
+            s.config().ui.language,
+        )
     })
-    .unwrap_or_else(|| (true, PHONETIC_LAYOUT_ID.to_string(), true, Default::default()));
+    .unwrap_or_else(|| {
+        (
+            true,
+            PHONETIC_LAYOUT_ID.to_string(),
+            true,
+            Default::default(),
+        )
+    });
     let t = Texts::new(lang);
 
     let menu = NSMenu::new(mtm);
@@ -62,7 +82,11 @@ pub fn build(mtm: MainThreadMarker) -> Retained<NSMenu> {
 
     let layouts = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(t.layouts()));
     for (tag, (id, name)) in layout_ids().into_iter().enumerate() {
-        let title = if id == PHONETIC_LAYOUT_ID { t.phonetic().to_string() } else { name };
+        let title = if id == PHONETIC_LAYOUT_ID {
+            t.phonetic().to_string()
+        } else {
+            name
+        };
         let it = item(mtm, &title, sel!(avroSelectLayout:));
         it.setTag(tag as isize);
         check(&it, id == layout);
@@ -89,11 +113,13 @@ fn menu_item(sender: &AnyObject) -> Option<Retained<NSMenuItem>> {
     }
     // SAFETY: class check first; `objectForKey:` on an NSDictionary.
     unsafe {
-        let is_dict: bool = msg_send![sender, isKindOfClass: NSDictionary::<AnyObject, AnyObject>::class()];
+        let is_dict: bool =
+            msg_send![sender, isKindOfClass: NSDictionary::<AnyObject, AnyObject>::class()];
         if !is_dict {
             return None;
         }
-        let obj: Option<Retained<AnyObject>> = msg_send![sender, objectForKey: kIMKCommandMenuItemName];
+        let obj: Option<Retained<AnyObject>> =
+            msg_send![sender, objectForKey: kIMKCommandMenuItemName];
         obj?.downcast::<NSMenuItem>().ok()
     }
 }
@@ -108,16 +134,26 @@ pub fn layout_id_from_sender(sender: Option<&AnyObject>) -> Option<String> {
     }
     // Fall back to the title (should the tag not survive the trip).
     let title = item.title().to_string();
-    ids.into_iter().find(|(_, name)| !name.is_empty() && *name == title).map(|(id, _)| id)
+    ids.into_iter()
+        .find(|(_, name)| !name.is_empty() && *name == title)
+        .map(|(id, _)| id)
 }
 
 /// Open the main app (settings and help). Runs `open` on a helper thread so
 /// the input method never blocks.
 pub fn open_settings() {
     std::thread::spawn(|| {
-        let run = |args: &[&str]| Command::new("/usr/bin/open").args(args).status().is_ok_and(|s| s.success());
+        let run = |args: &[&str]| {
+            Command::new("/usr/bin/open")
+                .args(args)
+                .status()
+                .is_ok_and(|s| s.success())
+        };
         if !run(&["-b", avro_shared::BUNDLE_ID]) && !run(&[MAIN_APP_PATH]) {
-            log::warn!("could not open the settings app ({} / {MAIN_APP_PATH})", avro_shared::BUNDLE_ID);
+            log::warn!(
+                "could not open the settings app ({} / {MAIN_APP_PATH})",
+                avro_shared::BUNDLE_ID
+            );
         }
     });
 }

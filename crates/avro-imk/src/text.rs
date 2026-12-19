@@ -7,7 +7,8 @@ use avro_shared::UiLanguage;
 /// in the identifier of an InputMethodKit bundle.
 pub const IM_BUNDLE_ID: &str = "io.github.riyadmondol2006.inputmethod.AvroKeyboardRevived";
 /// `InputMethodConnectionName` in the input method's Info.plist.
-pub const IM_CONNECTION_NAME: &str = "io.github.riyadmondol2006.inputmethod.AvroKeyboardRevived_Connection";
+pub const IM_CONNECTION_NAME: &str =
+    "io.github.riyadmondol2006.inputmethod.AvroKeyboardRevived_Connection";
 /// Objective-C class name of the input controller
 /// (`InputMethodServerControllerClass` in Info.plist).
 pub const CONTROLLER_CLASS: &str = "AvroRevivedInputController";
@@ -90,7 +91,9 @@ pub struct Texts {
 
 impl Texts {
     pub fn new(lang: UiLanguage) -> Self {
-        Self { bn: lang == UiLanguage::Bangla }
+        Self {
+            bn: lang == UiLanguage::Bangla,
+        }
     }
 
     fn t(&self, bangla: &'static str, english: &'static str) -> &'static str {
@@ -99,9 +102,15 @@ impl Texts {
 
     pub fn mode(&self, typing_bangla: bool) -> &'static str {
         if typing_bangla {
-            self.t("বাংলা লেখা চালু (ইংরেজিতে যেতে চাপুন)", "Typing Bangla (click for English)")
+            self.t(
+                "বাংলা লেখা চালু (ইংরেজিতে যেতে চাপুন)",
+                "Typing Bangla (click for English)",
+            )
         } else {
-            self.t("ইংরেজি লেখা চালু (বাংলায় যেতে চাপুন)", "Typing English (click for Bangla)")
+            self.t(
+                "ইংরেজি লেখা চালু (বাংলায় যেতে চাপুন)",
+                "Typing English (click for Bangla)",
+            )
         }
     }
 
@@ -110,7 +119,10 @@ impl Texts {
     }
 
     pub fn phonetic(&self) -> &'static str {
-        self.t("অভ্র ফোনেটিক (ইংরেজি অক্ষরে)", "Avro Phonetic (type in English letters)")
+        self.t(
+            "অভ্র ফোনেটিক (ইংরেজি অক্ষরে)",
+            "Avro Phonetic (type in English letters)",
+        )
     }
 
     pub fn suggestions(&self) -> &'static str {

@@ -294,7 +294,11 @@ pub fn matches_shortcut(spec: &str, vk_code: u16, mods: &Modifiers) -> bool {
         }
     }
     let Some(key) = key else { return false };
-    if mods.ctrl != ctrl || (mods.alt || mods.altgr) != alt || mods.shift != shift || mods.meta != meta {
+    if mods.ctrl != ctrl
+        || (mods.alt || mods.altgr) != alt
+        || mods.shift != shift
+        || mods.meta != meta
+    {
         return false;
     }
     match key.as_str() {
@@ -370,15 +374,30 @@ mod tests {
 
     #[test]
     fn shortcuts() {
-        let ctrl = Modifiers { ctrl: true, ..Default::default() };
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
         assert!(matches_shortcut("Ctrl+Space", vk::SPACE, &ctrl));
-        assert!(!matches_shortcut("Ctrl+Space", vk::SPACE, &Modifiers::default()));
+        assert!(!matches_shortcut(
+            "Ctrl+Space",
+            vk::SPACE,
+            &Modifiers::default()
+        ));
         assert!(matches_shortcut("F12", vk::F12, &Modifiers::default()));
         assert!(!matches_shortcut("F12", vk::F11, &Modifiers::default()));
-        let ca = Modifiers { ctrl: true, alt: true, ..Default::default() };
+        let ca = Modifiers {
+            ctrl: true,
+            alt: true,
+            ..Default::default()
+        };
         assert!(matches_shortcut("Ctrl+Alt+B", vk::B, &ca));
         assert!(!matches_shortcut("Ctrl+Alt+B", vk::N, &ca));
-        let cmd_shift = Modifiers { meta: true, shift: true, ..Default::default() };
+        let cmd_shift = Modifiers {
+            meta: true,
+            shift: true,
+            ..Default::default()
+        };
         assert!(matches_shortcut("Cmd+Shift+Space", vk::SPACE, &cmd_shift));
         assert!(!matches_shortcut("", vk::SPACE, &Modifiers::default()));
         assert!(!matches_shortcut("Ctrl", vk::SPACE, &ctrl));

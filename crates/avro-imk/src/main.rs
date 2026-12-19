@@ -20,5 +20,7 @@ fn main() {
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
-    eprintln!("AvroRevivedInput is the macOS input method of Avro Keyboard Revived and only runs on macOS.");
+    eprintln!(
+        "AvroRevivedInput is the macOS input method of Avro Keyboard Revived and only runs on macOS."
+    );
 }

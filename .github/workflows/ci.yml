@@ -24,7 +24,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -40,7 +40,7 @@ jobs:
     name: Linux IBus integration
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install IBus
@@ -56,7 +56,7 @@ jobs:
     name: Windows input method (end-to-end)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build text service
@@ -64,9 +64,12 @@ jobs:
       - name: Register
         shell: pwsh
         run: |
-          regsvr32 /s "$PWD\target\release\avro_tsf.dll"
-          Start-Sleep -Seconds 2
+          $dll = "$PWD\target\release\avro_tsf.dll"
+          if (Get-Command dumpbin -ErrorAction SilentlyContinue) { dumpbin /dependents $dll | Select-String "\.dll" }
+          $p = Start-Process regsvr32.exe -ArgumentList '/s', "`"$dll`"" -Wait -PassThru
+          "regsvr32 exit code: $($p.ExitCode)"
           reg query "HKLM\SOFTWARE\Classes\CLSID\{68624540-4290-49B7-88B0-4053F4276758}\InprocServer32"
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
       - name: Type in Notepad
         continue-on-error: true
         run: target\release\examples\e2e_notepad.exe

@@ -10,13 +10,13 @@ use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{define_class, msg_send, MainThreadMarker, Message};
+use objc2::{MainThreadMarker, Message, define_class, msg_send};
 use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSMenu};
 use objc2_foundation::{NSObject, NSUInteger};
 use objc2_input_method_kit::IMKInputController;
 
 use super::candidates::{self, PanelContent};
-use super::state::{with_state, State};
+use super::state::{State, with_state};
 use super::{client, guard, menu};
 use crate::keymap;
 
@@ -135,7 +135,11 @@ fn update(s: &mut State, commit: Option<String>) -> Update {
     let commit = commit.filter(|c| !c.is_empty());
     // insertText: replaces the marked text, so after a commit there is none.
     let had_marked = s.marked_shown && commit.is_none();
-    let preedit = if s.engine.is_composing() { s.engine.preedit() } else { String::new() };
+    let preedit = if s.engine.is_composing() {
+        s.engine.preedit()
+    } else {
+        String::new()
+    };
     s.marked_shown = !preedit.is_empty();
     let marked = if !preedit.is_empty() {
         Some(preedit)
@@ -161,7 +165,11 @@ fn update(s: &mut State, commit: Option<String>) -> Update {
             high_contrast: ui.high_contrast,
         }
     });
-    Update { commit, marked, panel }
+    Update {
+        commit,
+        marked,
+        panel,
+    }
 }
 
 thread_local! {
@@ -211,9 +219,14 @@ thread_local! {
 fn set_focus(controller: &Controller, client: &AnyObject) {
     FOCUS.with(|f| {
         if let Ok(mut f) = f.try_borrow_mut() {
-            let same = f.as_ref().is_some_and(|x| std::ptr::eq(&*x.controller, controller) && std::ptr::eq(&*x.client, client));
+            let same = f.as_ref().is_some_and(|x| {
+                std::ptr::eq(&*x.controller, controller) && std::ptr::eq(&*x.client, client)
+            });
             if !same {
-                *f = Some(Focus { controller: controller.retain(), client: client.retain() });
+                *f = Some(Focus {
+                    controller: controller.retain(),
+                    client: client.retain(),
+                });
             }
         }
     });
@@ -222,7 +235,8 @@ fn set_focus(controller: &Controller, client: &AnyObject) {
 fn clear_focus(controller: &Controller) {
     FOCUS.with(|f| {
         if let Ok(mut f) = f.try_borrow_mut()
-            && f.as_ref().is_some_and(|x| std::ptr::eq(&*x.controller, controller))
+            && f.as_ref()
+                .is_some_and(|x| std::ptr::eq(&*x.controller, controller))
         {
             *f = None;
         }
@@ -231,8 +245,14 @@ fn clear_focus(controller: &Controller) {
 
 /// Suggestion `index` (engine index) was clicked in the suggestion window.
 pub fn candidate_clicked(index: usize) {
-    let Some(mtm) = MainThreadMarker::new() else { return };
-    let focus = FOCUS.with(|f| f.try_borrow().ok().and_then(|f| f.as_ref().map(|x| (x.controller.clone(), x.client.clone()))));
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let focus = FOCUS.with(|f| {
+        f.try_borrow()
+            .ok()
+            .and_then(|f| f.as_ref().map(|x| (x.controller.clone(), x.client.clone())))
+    });
     let Some((controller, client_obj)) = focus else {
         candidates::hide();
         return;
@@ -264,8 +284,12 @@ impl Controller {
             // Modifier changes (FlagsChanged) belong to the application.
             return false;
         }
-        let Some(mtm) = MainThreadMarker::new() else { return false };
-        let Some(client_obj) = self.client_or(sender) else { return false };
+        let Some(mtm) = MainThreadMarker::new() else {
+            return false;
+        };
+        let Some(client_obj) = self.client_or(sender) else {
+            return false;
+        };
         let vk = event.keyCode();
         let flags = event.modifierFlags().0;
 
@@ -282,7 +306,9 @@ impl Controller {
             s.save_choices(false);
             (r.handled, update(s, r.commit))
         });
-        let Some((handled, u)) = result else { return false };
+        let Some((handled, u)) = result else {
+            return false;
+        };
         set_focus(self, &client_obj);
         apply(self, &client_obj, u, mtm);
         handled

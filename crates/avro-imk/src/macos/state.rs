@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use avro_core::Engine;
 use avro_shared::config::ConfigWatcher;
-use avro_shared::{userdata, Config};
+use avro_shared::{Config, userdata};
 
 /// How often remembered suggestion choices are written to disk at most
 /// (they are always written when a text field loses focus).
@@ -33,7 +33,12 @@ impl State {
         engine.set_autocorrect(userdata::autocorrect());
         engine.set_memory(userdata::load_choices());
         log::info!("engine ready (layout {})", engine.settings().layout);
-        State { engine, watcher, last_save: Instant::now(), marked_shown: false }
+        State {
+            engine,
+            watcher,
+            last_save: Instant::now(),
+            marked_shown: false,
+        }
     }
 
     pub fn config(&self) -> &Config {
@@ -48,7 +53,8 @@ impl State {
         }
         log::info!("configuration changed, reloading");
         let commit = self.engine.flush();
-        self.engine.set_settings(self.watcher.config().typing.clone());
+        self.engine
+            .set_settings(self.watcher.config().typing.clone());
         self.engine.set_autocorrect(userdata::autocorrect());
         commit
     }

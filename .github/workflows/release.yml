@@ -23,7 +23,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       tag: ${{ steps.v.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
       - id: v
@@ -43,7 +43,7 @@ jobs:
     needs: version
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.version.outputs.tag }}
       - uses: dtolnay/rust-toolchain@stable
@@ -75,7 +75,7 @@ jobs:
           & $iscc /Qp "/DVersion=${{ needs.version.outputs.version }}" "/DDist=..\..\dist\windows" packaging\windows\installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: windows
           path: dist/AvroKeyboardRevived-*-windows-x64-setup.exe
@@ -86,7 +86,7 @@ jobs:
     needs: version
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.version.outputs.tag }}
       - uses: dtolnay/rust-toolchain@stable
@@ -94,9 +94,12 @@ jobs:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - name: Build universal binaries
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
           for t in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo build --release --target $t -p avro-app -p avro-imk
+            cargo build --release --target $t -p avro-imk --features objc-exceptions
+            cargo build --release --target $t -p avro-app
           done
           mkdir -p dist/bin
           lipo -create -output dist/bin/AvroKeyboardRevived \
@@ -107,7 +110,7 @@ jobs:
             target/x86_64-apple-darwin/release/AvroRevivedInput
       - name: Package
         run: bash packaging/macos/make-app.sh "${{ needs.version.outputs.version }}" dist/bin/AvroKeyboardRevived dist/bin/AvroRevivedInput dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: macos
           path: |
@@ -127,7 +130,7 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates curl git build-essential pkg-config dpkg-dev rpm file xz-utils
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.version.outputs.tag }}
       - uses: dtolnay/rust-toolchain@stable
@@ -155,7 +158,7 @@ jobs:
           cp assets/logo/png/256.png "$T/avro-keyboard-revived.png"
           tar -czf "dist/$T.tar.gz" "$T"
           ls -la dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: linux
           path: dist/*
@@ -166,11 +169,11 @@ jobs:
     needs: [version, windows, macos, linux]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.version.outputs.tag }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           path: artifacts
       - name: Checksums and signature

@@ -6,7 +6,9 @@ use std::ffi::c_void;
 use std::path::Path;
 use std::ptr::NonNull;
 
-use objc2_core_foundation::{CFArray, CFBoolean, CFDictionary, CFRetained, CFString, CFType, CFURL};
+use objc2_core_foundation::{
+    CFArray, CFBoolean, CFDictionary, CFRetained, CFString, CFType, CFURL,
+};
 
 type OSStatus = i32;
 
@@ -19,7 +21,10 @@ unsafe extern "C" {
     static kTISPropertyInputSourceIsSelectCapable: &'static CFString;
 
     /// `CFArrayRef TISCreateInputSourceList(CFDictionaryRef properties, Boolean includeAllInstalled)`
-    fn TISCreateInputSourceList(properties: *const c_void, include_all_installed: u8) -> *mut c_void;
+    fn TISCreateInputSourceList(
+        properties: *const c_void,
+        include_all_installed: u8,
+    ) -> *mut c_void;
     /// `void *TISGetInputSourceProperty(TISInputSourceRef, CFStringRef)` (Get rule)
     fn TISGetInputSourceProperty(source: *const c_void, key: *const c_void) -> *const c_void;
     fn TISRegisterInputSource(location: *const c_void) -> OSStatus;
@@ -49,28 +54,36 @@ impl Source {
     }
 
     fn bool_property(&self, key: &CFString) -> Option<bool> {
-        self.property(key)?.downcast_ref::<CFBoolean>().map(CFBoolean::as_bool)
+        self.property(key)?
+            .downcast_ref::<CFBoolean>()
+            .map(CFBoolean::as_bool)
     }
 
     pub fn id(&self) -> String {
         // SAFETY: Carbon constant.
         let key = unsafe { kTISPropertyInputSourceID };
-        self.property(key).and_then(|p| p.downcast_ref::<CFString>()).map(|s| s.to_string()).unwrap_or_default()
+        self.property(key)
+            .and_then(|p| p.downcast_ref::<CFString>())
+            .map(|s| s.to_string())
+            .unwrap_or_default()
     }
 
     pub fn is_enabled(&self) -> bool {
         // SAFETY: Carbon constant.
-        self.bool_property(unsafe { kTISPropertyInputSourceIsEnabled }).unwrap_or(false)
+        self.bool_property(unsafe { kTISPropertyInputSourceIsEnabled })
+            .unwrap_or(false)
     }
 
     pub fn is_enable_capable(&self) -> bool {
         // SAFETY: Carbon constant.
-        self.bool_property(unsafe { kTISPropertyInputSourceIsEnableCapable }).unwrap_or(true)
+        self.bool_property(unsafe { kTISPropertyInputSourceIsEnableCapable })
+            .unwrap_or(true)
     }
 
     pub fn is_select_capable(&self) -> bool {
         // SAFETY: Carbon constant.
-        self.bool_property(unsafe { kTISPropertyInputSourceIsSelectCapable }).unwrap_or(false)
+        self.bool_property(unsafe { kTISPropertyInputSourceIsSelectCapable })
+            .unwrap_or(false)
     }
 
     pub fn enable(&self) -> Result<(), OSStatus> {
@@ -98,10 +111,14 @@ pub fn sources_of_bundle(bundle_id: &str) -> Vec<Source> {
     let value = CFString::from_str(bundle_id);
     // SAFETY: Carbon constant.
     let key: &CFString = unsafe { kTISPropertyBundleID };
-    let filter: CFRetained<CFDictionary<CFString, CFString>> = CFDictionary::from_slices(&[key], &[&*value]);
+    let filter: CFRetained<CFDictionary<CFString, CFString>> =
+        CFDictionary::from_slices(&[key], &[&*value]);
     // SAFETY: valid dictionary; returns a +1 CFArrayRef (Create rule) or NULL.
-    let list = unsafe { TISCreateInputSourceList(ptr::<CFDictionary<CFString, CFString>>(&filter), 1) };
-    let Some(list) = NonNull::new(list.cast::<CFArray<CFType>>()) else { return Vec::new() };
+    let list =
+        unsafe { TISCreateInputSourceList(ptr::<CFDictionary<CFString, CFString>>(&filter), 1) };
+    let Some(list) = NonNull::new(list.cast::<CFArray<CFType>>()) else {
+        return Vec::new();
+    };
     // SAFETY: we own the +1 reference returned by a Create function.
     let list: CFRetained<CFArray<CFType>> = unsafe { CFRetained::from_raw(list) };
     list.iter().map(Source).collect()
@@ -109,7 +126,8 @@ pub fn sources_of_bundle(bundle_id: &str) -> Vec<Source> {
 
 /// Make a bundle known to the Text Input Sources system.
 pub fn register(bundle: &Path) -> Result<(), String> {
-    let url = CFURL::from_directory_path(bundle).ok_or_else(|| format!("invalid path {}", bundle.display()))?;
+    let url = CFURL::from_directory_path(bundle)
+        .ok_or_else(|| format!("invalid path {}", bundle.display()))?;
     // SAFETY: valid CFURLRef.
     check(unsafe { TISRegisterInputSource(ptr::<CFURL>(&url)) })
         .map_err(|s| format!("TISRegisterInputSource failed with status {s}"))

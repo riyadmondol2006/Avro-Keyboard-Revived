@@ -17,10 +17,13 @@ use objc2_app_kit::NSRunningApplication;
 use objc2_foundation::NSString;
 
 use super::tis;
-use crate::text::{Status, IM_BUNDLE_ID, IM_BUNDLE_NAME};
+use crate::text::{IM_BUNDLE_ID, IM_BUNDLE_NAME, Status};
 
 fn home() -> Result<PathBuf, String> {
-    std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from).ok_or_else(|| "HOME is not set".to_string())
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| "HOME is not set".to_string())
 }
 
 /// `~/Library/Input Methods/AvroRevivedInput.app`
@@ -38,7 +41,9 @@ fn own_bundle() -> Result<PathBuf, String> {
         .filter(|p| p.ends_with("Contents/MacOS"))
         .and_then(Path::parent)
         .and_then(Path::parent)
-        .filter(|b| b.extension().is_some_and(|e| e == "app") && b.join("Contents/Info.plist").is_file())
+        .filter(|b| {
+            b.extension().is_some_and(|e| e == "app") && b.join("Contents/Info.plist").is_file()
+        })
         .ok_or_else(|| format!("{} is not inside an .app bundle", exe.display()))?;
     Ok(bundle.to_path_buf())
 }
@@ -65,7 +70,10 @@ fn copy_bundle(src: &Path, dest: &Path) -> Result<(), String> {
         .map_err(|e| format!("cannot run ditto: {e}"))?;
     if !out.status.success() {
         let _ = fs::remove_dir_all(&tmp);
-        return Err(format!("copying the input method failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "copying the input method failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     if dest.exists() {
         fs::remove_dir_all(dest).map_err(|e| {
@@ -95,10 +103,15 @@ fn remove_quarantine(path: &Path) {
 fn stop_running_instances() {
     let me = std::process::id() as i32;
     autoreleasepool(|_| {
-        let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(IM_BUNDLE_ID));
+        let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(
+            &NSString::from_str(IM_BUNDLE_ID),
+        );
         for app in apps.iter() {
             if app.processIdentifier() != me {
-                log::info!("stopping running input method (pid {})", app.processIdentifier());
+                log::info!(
+                    "stopping running input method (pid {})",
+                    app.processIdentifier()
+                );
                 app.forceTerminate();
             }
         }
@@ -134,7 +147,9 @@ fn enable_and_select(bundle: &Path) -> Result<(), String> {
     }
     for s in &sources {
         if !s.is_enabled() && s.is_enable_capable() {
-            s.enable().map_err(|st| format!("TISEnableInputSource({}) failed with status {st}", s.id()))?;
+            s.enable().map_err(|st| {
+                format!("TISEnableInputSource({}) failed with status {st}", s.id())
+            })?;
         }
     }
     // Enabled is what matters; if selecting fails the user can pick it in
@@ -144,7 +159,14 @@ fn enable_and_select(bundle: &Path) -> Result<(), String> {
     {
         log::warn!("TISSelectInputSource({}) failed with status {st}", s.id());
     }
-    log::info!("install: enabled {}", sources.iter().map(tis::Source::id).collect::<Vec<_>>().join(", "));
+    log::info!(
+        "install: enabled {}",
+        sources
+            .iter()
+            .map(tis::Source::id)
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
     Ok(())
 }
 
@@ -169,8 +191,17 @@ pub fn uninstall() -> Result<(), String> {
 }
 
 pub fn status() -> Status {
-    let user = installed_bundle().map(|p| p.join("Contents/Info.plist").is_file()).unwrap_or(false);
-    let system = Path::new("/Library/Input Methods").join(IM_BUNDLE_NAME).join("Contents/Info.plist").is_file();
-    let enabled = autoreleasepool(|_| tis::sources_of_bundle(IM_BUNDLE_ID).iter().any(tis::Source::is_enabled));
+    let user = installed_bundle()
+        .map(|p| p.join("Contents/Info.plist").is_file())
+        .unwrap_or(false);
+    let system = Path::new("/Library/Input Methods")
+        .join(IM_BUNDLE_NAME)
+        .join("Contents/Info.plist")
+        .is_file();
+    let enabled = autoreleasepool(|_| {
+        tis::sources_of_bundle(IM_BUNDLE_ID)
+            .iter()
+            .any(tis::Source::is_enabled)
+    });
     Status::from_facts(user || system, enabled)
 }

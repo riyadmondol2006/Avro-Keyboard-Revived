@@ -1,9 +1,9 @@
 //! Input method mode: create the `IMKServer` and run the application loop.
 
-use objc2::rc::{autoreleasepool, Retained};
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::{AnyThread, ClassType, MainThreadMarker};
 use objc2_app_kit::NSApplication;
-use objc2_foundation::{ns_string, NSBundle, NSString};
+use objc2_foundation::{NSBundle, NSString, ns_string};
 use objc2_input_method_kit::IMKServer;
 
 use avro_shared::{APP_NAME, VERSION};
@@ -13,7 +13,10 @@ use super::state::with_state;
 use crate::text::{CONTROLLER_CLASS, IM_BUNDLE_ID, IM_CONNECTION_NAME};
 
 fn info_string(bundle: &NSBundle, key: &NSString) -> Option<Retained<NSString>> {
-    bundle.objectForInfoDictionaryKey(key)?.downcast::<NSString>().ok()
+    bundle
+        .objectForInfoDictionaryKey(key)?
+        .downcast::<NSString>()
+        .ok()
 }
 
 pub fn run() {
@@ -27,7 +30,10 @@ pub fn run() {
     // Info.plist, so it must be registered with the runtime first.
     let cls = Controller::class();
     if cls.name().to_str() != Ok(CONTROLLER_CLASS) {
-        log::error!("controller class registered as {:?}, expected {CONTROLLER_CLASS}", cls.name());
+        log::error!(
+            "controller class registered as {:?}, expected {CONTROLLER_CLASS}",
+            cls.name()
+        );
     }
 
     let app = NSApplication::sharedApplication(mtm);
@@ -38,12 +44,19 @@ pub fn run() {
         let bundle = NSBundle::mainBundle();
         let connection = info_string(&bundle, ns_string!("InputMethodConnectionName"))
             .unwrap_or_else(|| NSString::from_str(IM_CONNECTION_NAME));
-        let bundle_id = bundle.bundleIdentifier().unwrap_or_else(|| NSString::from_str(IM_BUNDLE_ID));
+        let bundle_id = bundle
+            .bundleIdentifier()
+            .unwrap_or_else(|| NSString::from_str(IM_BUNDLE_ID));
         log::info!("IMKServer connection {connection}, bundle {bundle_id}");
 
         // SAFETY: designated initializer with valid strings.
-        let server =
-            unsafe { IMKServer::initWithName_bundleIdentifier(IMKServer::alloc(), Some(&connection), Some(&bundle_id)) };
+        let server = unsafe {
+            IMKServer::initWithName_bundleIdentifier(
+                IMKServer::alloc(),
+                Some(&connection),
+                Some(&bundle_id),
+            )
+        };
 
         // Load the dictionary and settings now, so the first key press is fast.
         super::guard("startup", (), || {
