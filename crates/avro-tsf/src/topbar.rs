@@ -309,31 +309,70 @@ fn activate_avro_keyboard(foreground: HWND) -> bool {
             return false;
         };
         // Windows 8 and later: one keyboard for all programs.
-        if !register::is_windows7_or_older()
-            && let Ok(mgr) = profiles.cast::<ITfInputProcessorProfileMgr>()
-        {
-            let r = mgr.ActivateProfile(
-                TF_PROFILETYPE_INPUTPROCESSOR,
-                lang,
-                &CLSID_TEXT_SERVICE,
-                &profile,
-                HKL::default(),
-                TF_IPPMF_FORSESSION | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
-            );
-            match r {
-                Ok(()) => {
-                    log::info!("asked Windows to use the Avro keyboard");
-                    return true;
-                }
-                Err(e) => log::warn!("could not switch keyboards: {e}"),
-            }
+        if !register::is_windows7_or_older() && activate_profile_for_session(lang, &profile) {
+            return true;
         }
         request_language(foreground, lang)
     }
 }
 
+/// The Avro keyboard's language and profile that is in the user's list.
+fn enabled_avro_profile() -> Option<(u16, GUID)> {
+    unsafe {
+        let profiles = CoCreateInstance::<_, ITfInputProcessorProfiles>(
+            &CLSID_TF_InputProcessorProfiles,
+            None,
+            CLSCTX_INPROC_SERVER,
+        )
+        .ok()?;
+        PROFILES.iter().copied().find(|(lang, profile)| {
+            profiles
+                .IsEnabledLanguageProfile(&CLSID_TEXT_SERVICE, *lang, profile)
+                .is_ok_and(|b| b.as_bool())
+        })
+    }
+}
+
+/// Windows 8+: switch every program to the Avro keyboard, the way the
+/// system's own keyboard switcher does.
+fn activate_profile_for_session(lang: u16, profile: &GUID) -> bool {
+    unsafe {
+        let Ok(mgr) = CoCreateInstance::<_, ITfInputProcessorProfileMgr>(
+            &CLSID_TF_InputProcessorProfiles,
+            None,
+            CLSCTX_INPROC_SERVER,
+        ) else {
+            return false;
+        };
+        let r = mgr.ActivateProfile(
+            TF_PROFILETYPE_INPUTPROCESSOR,
+            lang,
+            &CLSID_TEXT_SERVICE,
+            profile,
+            HKL::default(),
+            TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE,
+        );
+        match r {
+            Ok(()) => {
+                log::info!("asked Windows to use the Avro keyboard ({lang:04x})");
+                true
+            }
+            Err(e) => {
+                log::warn!("could not switch keyboards: {e}");
+                false
+            }
+        }
+    }
+}
+
 /// Ask the window being typed in to switch to `lang` (Windows 7 keeps one
-/// keyboard per window; also the fallback elsewhere).
+/// keyboard per window; also the fallback elsewhere), like the system's
+/// own language switcher does.
+///
+/// Only the entry of exactly that language is used, preferring the one with
+/// the US layout underneath (how Windows 8+ lists the Avro keyboard): any
+/// other Bangla entry may be one of Windows' own Bangla layouts, and with it
+/// underneath, English mode would type Bangla letters.
 fn request_language(foreground: HWND, lang: u16) -> bool {
     if foreground.0.is_null() {
         return false;
@@ -343,16 +382,27 @@ fn request_language(foreground: HWND, lang: u16) -> bool {
         let mut list = vec![HKL::default(); n.max(0) as usize];
         let n = GetKeyboardLayoutList(Some(&mut list));
         list.truncate(n.max(0) as usize);
+        log::info!(
+            "keyboards in the user's list: {}",
+            list.iter()
+                .map(|h| format!("{:08x}", h.0 as usize as u32))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        let low = |h: &HKL| (h.0 as usize & 0xffff) as u16;
+        let high = |h: &HKL| ((h.0 as usize >> 16) & 0xffff) as u16;
         let Some(hkl) = list
             .iter()
-            .find(|h| (h.0 as usize & 0xffff) as u16 == lang)
-            .or_else(|| {
-                list.iter()
-                    .find(|h| is_bangla_language((h.0 as usize & 0xffff) as u16))
-            })
+            .find(|h| low(h) == lang && high(h) == 0x0409)
+            .or_else(|| list.iter().find(|h| low(h) == lang))
         else {
+            log::warn!("the Avro keyboard's language {lang:04x} is not in the user's list");
             return false;
         };
+        log::info!(
+            "asking the window to switch to {:08x}",
+            hkl.0 as usize as u32
+        );
         PostMessageW(
             Some(foreground),
             WM_INPUTLANGCHANGEREQUEST,
@@ -433,6 +483,8 @@ struct Bar {
     hidden_for_fullscreen: bool,
     /// After asking to switch keyboards: the window, to re-check it.
     pending_activation: HWND,
+    /// How often the switch was checked (and asked again).
+    activation_tries: u32,
     ticks: u32,
     /// The program file and its time when the bar started: a newer file
     /// means an automatic update replaced it.
@@ -1126,9 +1178,12 @@ fn set_bangla(hwnd: HWND, bangla: bool) {
             open_settings();
             return;
         }
-        with_bar(|b| b.pending_activation = fg);
+        with_bar(|b| {
+            b.pending_activation = fg;
+            b.activation_tries = 0;
+        });
         unsafe {
-            SetTimer(Some(hwnd), TIMER_ACTIVATION, 600, None);
+            SetTimer(Some(hwnd), TIMER_ACTIVATION, 700, None);
         }
     }
     if has_tsf {
@@ -1146,12 +1201,16 @@ fn set_bangla(hwnd: HWND, bangla: bool) {
     refresh(hwnd, false);
 }
 
-/// The keyboard switch did not reach the window yet: ask it directly.
+/// Has the keyboard switch reached the window? The session-wide switch
+/// can take a moment: ask once more, then ask the window itself.
 fn check_activation(hwnd: HWND) {
     unsafe {
         let _ = KillTimer(Some(hwnd), TIMER_ACTIVATION);
     }
-    let Some(fg) = with_bar(|b| std::mem::take(&mut b.pending_activation)) else {
+    let Some((fg, tries)) = with_bar(|b| {
+        b.activation_tries += 1;
+        (b.pending_activation, b.activation_tries)
+    }) else {
         return;
     };
     if fg.0.is_null() {
@@ -1161,11 +1220,26 @@ fn check_activation(hwnd: HWND) {
         let tid = GetWindowThreadProcessId(fg, None);
         (GetKeyboardLayout(tid).0 as usize & 0xffff) as u16
     };
-    if is_bangla_language(lang) {
+    let done = if is_bangla_language(lang) {
         log::info!("the Bangla keyboard is on");
+        true
+    } else if tries == 1 && !register::is_windows7_or_older() {
+        log::info!("keyboard language is still {lang:04x}: asking Windows again");
+        if let Some((l, p)) = enabled_avro_profile() {
+            activate_profile_for_session(l, &p);
+        }
+        unsafe {
+            SetTimer(Some(hwnd), TIMER_ACTIVATION, 1200, None);
+        }
+        false
     } else {
-        log::info!("keyboard language is {lang:04x}: asking the window to switch to Bangla");
-        request_language(fg, LANGID_BN_BD);
+        log::info!("keyboard language is {lang:04x}: asking the window to switch");
+        let l = enabled_avro_profile().map_or(LANGID_BN_BD, |(l, _)| l);
+        request_language(fg, l);
+        true
+    };
+    if done {
+        with_bar(|b| b.pending_activation = HWND::default());
     }
     refresh(hwnd, false);
 }
@@ -1781,6 +1855,7 @@ pub fn run(at_sign_in: bool) -> i32 {
                 mode_bangla: true,
                 hidden_for_fullscreen: false,
                 pending_activation: HWND::default(),
+                activation_tries: 0,
                 ticks: 0,
                 exe: exe_stamp(),
                 icon: None,
