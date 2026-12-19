@@ -306,6 +306,7 @@ impl Controller {
                 let commit = s.engine.toggle_mode();
                 return (true, update(s, commit));
             }
+            s.refresh_today();
             let r = s.engine.process_key(&key);
             s.save_choices(false);
             (r.handled, update(s, r.commit))

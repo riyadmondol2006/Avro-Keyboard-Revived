@@ -22,6 +22,8 @@ pub struct State {
     pub engine: Engine,
     watcher: ConfigWatcher,
     last_save: Instant,
+    /// When the engine was last told the date (see `refresh_today`).
+    today_checked: Option<Instant>,
     /// The focused client currently shows marked (underlined) text from us.
     pub marked_shown: bool,
 }
@@ -37,6 +39,7 @@ impl State {
             engine,
             watcher,
             last_save: Instant::now(),
+            today_checked: None,
             marked_shown: false,
         }
     }
@@ -90,6 +93,18 @@ impl State {
         // Pick up the saved file so the watcher does not report it later.
         let _ = self.reload_if_changed();
         commit
+    }
+
+    /// Keep the engine's date (for the `tarikh` suggestions) current.
+    /// Looking at the clock once a minute is plenty.
+    pub fn refresh_today(&mut self) {
+        if self
+            .today_checked
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+        {
+            self.engine.set_today(avro_shared::clock::local_today());
+            self.today_checked = Some(Instant::now());
+        }
     }
 
     pub fn save_choices(&mut self, force: bool) {

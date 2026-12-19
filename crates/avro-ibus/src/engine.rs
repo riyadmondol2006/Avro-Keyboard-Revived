@@ -34,6 +34,8 @@ pub struct Shared {
     watcher: ConfigWatcher,
     altgr_down: bool,
     last_save: Instant,
+    /// When the engine was last told the date (see `refresh_today`).
+    today_checked: Option<Instant>,
 }
 
 pub type SharedRef = Arc<Mutex<Shared>>;
@@ -49,6 +51,7 @@ impl Shared {
             watcher,
             altgr_down: false,
             last_save: Instant::now(),
+            today_checked: None,
         }))
     }
 
@@ -79,6 +82,18 @@ impl Shared {
 
     fn config(&self) -> &Config {
         self.watcher.config()
+    }
+
+    /// Keep the engine's date (for the `tarikh` suggestions) current.
+    /// Looking at the clock once a minute is plenty.
+    fn refresh_today(&mut self) {
+        if self
+            .today_checked
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+        {
+            self.engine.set_today(avro_shared::clock::local_today());
+            self.today_checked = Some(Instant::now());
+        }
     }
 }
 
@@ -323,6 +338,7 @@ impl EngineObject {
             return (false, commit.map(|c| view_of(&s, Some(c))));
         }
         let key = ibus::key_input(keyval, state, s.altgr_down);
+        s.refresh_today();
 
         // Optional in-engine Bangla/English shortcut.
         let shortcut = s.config().ui.toggle_shortcut.clone();

@@ -2,6 +2,7 @@
 //! identity, where files live, the configuration file, the user's own
 //! autocorrect words and remembered suggestion choices, and a tiny logger.
 
+pub mod clock;
 pub mod config;
 pub mod logging;
 pub mod paths;
