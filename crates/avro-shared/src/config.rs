@@ -90,6 +90,14 @@ pub struct UiSettings {
     pub toggle_shortcut: String,
     /// The welcome guide has been completed.
     pub setup_done: bool,
+    /// Windows: the small floating bar that shows বাংলা / English and
+    /// switches with one click (like the classic Avro "Top Bar").
+    pub show_top_bar: bool,
+    /// Only the বাংলা / English button, without the other buttons.
+    pub top_bar_compact: bool,
+    /// Where the user dragged the bar (screen pixels); empty = default
+    /// place above the taskbar.
+    pub top_bar_position: Option<[i32; 2]>,
 }
 
 impl Default for UiSettings {
@@ -106,6 +114,9 @@ impl Default for UiSettings {
                 String::new()
             },
             setup_done: false,
+            show_top_bar: true,
+            top_bar_compact: false,
+            top_bar_position: None,
         }
     }
 }
@@ -274,5 +285,20 @@ mod tests {
         assert_eq!(partial.ui.language, UiLanguage::English);
         assert!(partial.updates.automatic);
         assert!(partial.typing.suggestions);
+        // Files from 1.0 (no floating bar settings): the bar is on.
+        assert!(partial.ui.show_top_bar);
+        assert_eq!(partial.ui.top_bar_position, None);
+    }
+
+    #[test]
+    fn floating_bar_position_roundtrip() {
+        let mut c = Config::default();
+        c.ui.top_bar_position = Some([-1200, 40]);
+        c.ui.top_bar_compact = true;
+        let s = toml::to_string_pretty(&c).unwrap();
+        let back: Config = toml::from_str(&s).unwrap();
+        assert_eq!(back.ui.top_bar_position, Some([-1200, 40]));
+        assert!(back.ui.top_bar_compact);
+        assert_eq!(c, back);
     }
 }

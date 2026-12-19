@@ -72,10 +72,10 @@ mod win {
 
     fn find_editor(main: HWND) -> Option<HWND> {
         for class in [w!("Edit"), w!("RichEditD2DPT"), w!("RICHEDIT50W")] {
-            if let Ok(h) = unsafe { FindWindowExW(Some(main), None, class, PCWSTR::null()) } {
-                if !h.0.is_null() {
-                    return Some(h);
-                }
+            if let Ok(h) = unsafe { FindWindowExW(Some(main), None, class, PCWSTR::null()) }
+                && !h.0.is_null()
+            {
+                return Some(h);
             }
         }
         None
@@ -119,10 +119,10 @@ mod win {
         let start = Instant::now();
         let main = loop {
             let h = unsafe { FindWindowW(w!("Notepad"), PCWSTR::null()) };
-            if let Ok(h) = h {
-                if !h.0.is_null() {
-                    break h;
-                }
+            if let Ok(h) = h
+                && !h.0.is_null()
+            {
+                break h;
             }
             if start.elapsed() > Duration::from_secs(20) {
                 println!("notepad window not found");

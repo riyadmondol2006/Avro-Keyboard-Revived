@@ -22,7 +22,6 @@ use avro_core::{Engine, KeyCode, KeyInput};
 use avro_shared::config::ConfigWatcher;
 use avro_shared::{Config, UiLanguage, userdata};
 use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
-use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
     SendInput, VIRTUAL_KEY,
@@ -33,13 +32,14 @@ use windows_core::{BOOL, ComObject, GUID, IUnknownImpl, Interface, Ref, implemen
 
 use crate::candidate::{self, Banner, CandidateWindow, Style};
 use crate::edit;
-use crate::guids::{COMPARTMENT_MODE, PRESERVED_TOGGLE};
+use crate::guids::{COMPARTMENT_MODE, COMPARTMENT_RELOAD, PRESERVED_TOGGLE};
 use crate::keys;
 use crate::langbar::{ButtonHost, LangBarButton};
-use crate::util::{guard, wide};
+use crate::util::{guard, variant_as_i4, variant_i4, wide};
 
-const MODE_ENGLISH: i32 = 0;
-const MODE_BANGLA: i32 = 1;
+/// Values of [`COMPARTMENT_MODE`]. Empty (never set) means Bangla.
+pub(crate) const MODE_ENGLISH: i32 = 0;
+pub(crate) const MODE_BANGLA: i32 = 1;
 
 /// Marks key presses we re-send ourselves ("AVRO").
 const REPLAY_MAGIC: usize = 0x4156_524F;
@@ -95,6 +95,8 @@ pub struct TextService {
     thread_focus_cookie: Cell<u32>,
     mode_cookie: Cell<u32>,
     mode_compartment: RefCell<Option<ITfCompartment>>,
+    reload_cookie: Cell<u32>,
+    reload_compartment: RefCell<Option<ITfCompartment>>,
     composition: RefCell<Option<ITfComposition>>,
     composition_context: RefCell<Option<ITfContext>>,
     engine: RefCell<Engine>,
@@ -121,6 +123,8 @@ impl TextService {
             thread_focus_cookie: Cell::new(TF_INVALID_COOKIE),
             mode_cookie: Cell::new(TF_INVALID_COOKIE),
             mode_compartment: RefCell::new(None),
+            reload_cookie: Cell::new(TF_INVALID_COOKIE),
+            reload_compartment: RefCell::new(None),
             composition: RefCell::new(None),
             composition_context: RefCell::new(None),
             engine: RefCell::new(Engine::default()),
@@ -193,23 +197,6 @@ impl Default for TextService {
     }
 }
 
-fn variant_i4(v: i32) -> VARIANT {
-    let mut var = VARIANT::default();
-    unsafe {
-        let inner = &mut *var.Anonymous.Anonymous;
-        inner.vt = VT_I4;
-        inner.Anonymous.lVal = v;
-    }
-    var
-}
-
-fn variant_as_i4(v: &VARIANT) -> Option<i32> {
-    unsafe {
-        let inner = &*v.Anonymous.Anonymous;
-        (inner.vt == VT_I4).then_some(inner.Anonymous.lVal)
-    }
-}
-
 static LOG_INIT: Once = Once::new();
 
 impl TextService_Impl {
@@ -228,6 +215,11 @@ impl TextService_Impl {
             return;
         }
         self.last_poll.set(Some(Instant::now()));
+        let old_typing = self
+            .config
+            .borrow()
+            .as_ref()
+            .map(|w| w.config().typing.clone());
         let changed = {
             let mut w = self.config.borrow_mut();
             match w.as_mut() {
@@ -253,10 +245,12 @@ impl TextService_Impl {
             userdata::refresh_choices(self.engine.borrow_mut().memory_mut());
         }
         if changed {
-            if self.engine.borrow().is_composing() {
+            let cfg = self.cfg();
+            // Moving the floating bar etc. must not interrupt the word
+            // being typed; only a change of typing settings does.
+            if old_typing.as_ref() != Some(&cfg.typing) && self.engine.borrow().is_composing() {
                 self.finish_composition();
             }
-            let cfg = self.cfg();
             {
                 let mut e = self.engine.borrow_mut();
                 let mode = e.mode();
@@ -693,6 +687,16 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 }
                 self.mode_cookie.set(TF_INVALID_COOKIE);
             }
+            if let Some(comp) = self.reload_compartment.borrow_mut().take()
+                && self.reload_cookie.get() != TF_INVALID_COOKIE
+            {
+                if let Ok(src) = comp.cast::<ITfSource>() {
+                    unsafe {
+                        let _ = src.UnadviseSink(self.reload_cookie.get());
+                    }
+                }
+                self.reload_cookie.set(TF_INVALID_COOKIE);
+            }
             *self.candidates.borrow_mut() = None;
             *self.banner.borrow_mut() = None;
             *self.composition.borrow_mut() = None;
@@ -744,6 +748,15 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                         let csink: ITfCompartmentEventSink = self.to_interface();
                         if let Ok(c) = csrc.AdviseSink(&ITfCompartmentEventSink::IID, &csink) {
                             self.mode_cookie.set(c);
+                        }
+                    }
+                    if let Ok(rcomp) = gcm.GetCompartment(&COMPARTMENT_RELOAD)
+                        && let Ok(rsrc) = rcomp.cast::<ITfSource>()
+                    {
+                        let csink: ITfCompartmentEventSink = self.to_interface();
+                        if let Ok(c) = rsrc.AdviseSink(&ITfCompartmentEventSink::IID, &csink) {
+                            self.reload_cookie.set(c);
+                            *self.reload_compartment.borrow_mut() = Some(rcomp);
                         }
                     }
                 }
@@ -951,8 +964,14 @@ impl ITfThreadFocusSink_Impl for TextService_Impl {
 impl ITfCompartmentEventSink_Impl for TextService_Impl {
     fn OnChange(&self, rguid: *const GUID) -> windows_core::Result<()> {
         guard("Compartment OnChange", || {
-            if !rguid.is_null() && unsafe { *rguid } == COMPARTMENT_MODE {
+            if rguid.is_null() {
+                return Ok(());
+            }
+            let g = unsafe { *rguid };
+            if g == COMPARTMENT_MODE {
                 self.on_mode_changed();
+            } else if g == COMPARTMENT_RELOAD {
+                self.poll_config(true);
             }
             Ok(())
         })

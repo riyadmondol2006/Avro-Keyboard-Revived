@@ -87,8 +87,15 @@ Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\tsf\{#Version}\avro_tsf_
 Filename: "{syswow64}\regsvr32.exe"; Parameters: "/s ""{app}\tsf\{#Version}\avro_tsf_x86.dll"""; Flags: runhidden waituntilterminated 32bit; StatusMsg: "Registering the Bangla keyboard..."
 ; Add "Bangla - Avro Keyboard Revived" to the user's input methods.
 Filename: "{app}\{#AppExe}"; Parameters: "--enable-ime"; Flags: runhidden waituntilterminated runasoriginaluser; Check: not IsUpdate
+; Start the floating Bangla/English bar (it also starts at every sign-in).
+Filename: "{app}\{#AppExe}"; Parameters: "--topbar"; Flags: nowait skipifsilent runasoriginaluser
 ; Open the welcome guide.
 Filename: "{app}\{#AppExe}"; Description: "Open the welcome guide"; Flags: postinstall nowait skipifsilent runasoriginaluser
+
+[Registry]
+; The floating bar starts when anyone signs in (it closes itself at once
+; for people who turned it off).
+Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"" --topbar"; Flags: uninsdeletevalue
 
 [UninstallRun]
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN ""{#TaskName}"""; Flags: runhidden; RunOnceId: "DeleteTask"
@@ -108,6 +115,39 @@ Type: filesandordirs; Name: "{app}\updates"
 function IsUpdate(): Boolean;
 begin
   Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
+{ Close the floating bar of this session so its program file can be
+  replaced or removed. (Automatic updates run in the background, where
+  this finds nothing: the bar then notices the new version and restarts
+  by itself.) }
+procedure CloseTopBar();
+var
+  Wnd: HWND;
+  Tries: Integer;
+begin
+  Wnd := FindWindowByClassName('AvroRevivedTopBar');
+  if Wnd = 0 then
+    Exit;
+  PostMessage(Wnd, $0010, 0, 0); { WM_CLOSE }
+  Tries := 0;
+  while (FindWindowByClassName('AvroRevivedTopBar') <> 0) and (Tries < 20) do
+  begin
+    Sleep(100);
+    Tries := Tries + 1;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CloseTopBar();
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    CloseTopBar();
 end;
 
 { Silent update checks running as SYSTEM (no administrator prompt):

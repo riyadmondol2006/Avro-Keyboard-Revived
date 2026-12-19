@@ -64,7 +64,7 @@ jobs:
       - name: Build text service and settings app for Windows 7+
         shell: pwsh
         run: |
-          cargo +nightly-2026-12-10 build --release -Z build-std --target x86_64-win7-windows-msvc -p avro-tsf --lib --example e2e_notepad
+          cargo +nightly-2026-12-10 build --release -Z build-std --target x86_64-win7-windows-msvc -p avro-tsf --lib --example e2e_notepad --example e2e_topbar
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +nightly-2026-12-10 build --release -Z build-std --target i686-win7-windows-msvc -p avro-tsf -p avro-app
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -90,7 +90,27 @@ jobs:
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
       - name: Type in Notepad
         run: target\x86_64-win7-windows-msvc\release\examples\e2e_notepad.exe
-      - name: Text service log
+      - name: Floating bar (one click switches; memory and CPU)
+        shell: pwsh
+        run: |
+          $exe = "$PWD\target\x86_64-win7-windows-msvc\release\avro-keyboard-revived.exe"
+          target\x86_64-win7-windows-msvc\release\examples\e2e_topbar.exe $exe
+          $code = $LASTEXITCODE
+          $p = Get-Process avro-keyboard-revived -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($p) {
+            $cpu = $p.CPU
+            Start-Sleep -Seconds 20
+            $p.Refresh()
+            "floating bar: working set {0:N1} MB, private memory {1:N1} MB, CPU time used in 20 s idle: {2:N3} s" -f ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), ($p.CPU - $cpu)
+            Stop-Process -Id $p.Id
+          } else {
+            "the floating bar is not running"
+            $code = 1
+          }
+          exit $code
+      - name: Text service and floating bar logs
         if: always()
         shell: pwsh
-        run: Get-Content "$env:APPDATA\Avro Keyboard Revived\logs\windows-tsf.log" -ErrorAction SilentlyContinue
+        run: |
+          Get-Content "$env:APPDATA\Avro Keyboard Revived\logs\windows-tsf.log" -ErrorAction SilentlyContinue
+          Get-Content "$env:APPDATA\Avro Keyboard Revived\logs\topbar.log" -ErrorAction SilentlyContinue

@@ -41,20 +41,20 @@ impl Default for Style {
     }
 }
 
-struct Palette {
-    bg: COLORREF,
-    text: COLORREF,
-    dim: COLORREF,
-    border: COLORREF,
-    sel_bg: COLORREF,
-    sel_text: COLORREF,
+pub(crate) struct Palette {
+    pub(crate) bg: COLORREF,
+    pub(crate) text: COLORREF,
+    pub(crate) dim: COLORREF,
+    pub(crate) border: COLORREF,
+    pub(crate) sel_bg: COLORREF,
+    pub(crate) sel_text: COLORREF,
 }
 
-fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+pub(crate) fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16)
 }
 
-fn palette(high_contrast: bool) -> Palette {
+pub(crate) fn palette(high_contrast: bool) -> Palette {
     if high_contrast {
         Palette {
             bg: rgb(0, 0, 0),
@@ -168,7 +168,7 @@ fn get_dpi_for_window() -> Option<GetDpiForWindowFn> {
     })
 }
 
-fn dpi(hwnd: HWND) -> i32 {
+pub(crate) fn dpi(hwnd: HWND) -> i32 {
     if let Some(f) = get_dpi_for_window() {
         let d = unsafe { f(hwnd) } as i32;
         if d > 0 {
@@ -185,7 +185,7 @@ fn dpi(hwnd: HWND) -> i32 {
 
 /// Font for Bangla text: "Nirmala UI" (Windows 8+), else "Vrinda"
 /// (Windows 7).
-fn bangla_face() -> &'static str {
+pub(crate) fn bangla_face() -> &'static str {
     static FACE: OnceLock<&'static str> = OnceLock::new();
     FACE.get_or_init(|| unsafe {
         let font = create_font(-16, "Nirmala UI", false);
@@ -205,7 +205,7 @@ fn bangla_face() -> &'static str {
     })
 }
 
-fn create_font(height: i32, face: &str, bold: bool) -> HFONT {
+pub(crate) fn create_font(height: i32, face: &str, bold: bool) -> HFONT {
     let face = wide_z(face);
     unsafe {
         CreateFontW(
@@ -238,7 +238,7 @@ thread_local! {
 }
 
 /// A cached font. `bangla` selects the Bangla face, otherwise Segoe UI.
-fn make_font(points: f32, dpi: i32, bangla: bool, bold: bool) -> HFONT {
+pub(crate) fn make_font(points: f32, dpi: i32, bangla: bool, bold: bool) -> HFONT {
     let height = -((points * dpi as f32 / 72.0).round() as i32);
     FONTS.with(|f| {
         *f.borrow_mut()
@@ -253,7 +253,7 @@ fn make_font(points: f32, dpi: i32, bangla: bool, bold: bool) -> HFONT {
     })
 }
 
-fn text_size(hdc: HDC, font: HFONT, text: &str) -> (i32, i32) {
+pub(crate) fn text_size(hdc: HDC, font: HFONT, text: &str) -> (i32, i32) {
     let w: Vec<u16> = text.encode_utf16().collect();
     let mut rc = RECT::default();
     unsafe {
@@ -270,7 +270,7 @@ fn text_size(hdc: HDC, font: HFONT, text: &str) -> (i32, i32) {
     (rc.right - rc.left, rc.bottom - rc.top)
 }
 
-fn draw_text(
+pub(crate) fn draw_text(
     hdc: HDC,
     font: HFONT,
     color: COLORREF,
@@ -294,7 +294,7 @@ fn draw_text(
     }
 }
 
-fn fill(hdc: HDC, rc: &RECT, color: COLORREF) {
+pub(crate) fn fill(hdc: HDC, rc: &RECT, color: COLORREF) {
     unsafe {
         let b = CreateSolidBrush(color);
         FillRect(hdc, rc, b);
@@ -303,7 +303,7 @@ fn fill(hdc: HDC, rc: &RECT, color: COLORREF) {
 }
 
 /// Work area of the monitor containing `rc`.
-fn work_area(rc: &RECT) -> RECT {
+pub(crate) fn work_area(rc: &RECT) -> RECT {
     unsafe {
         let mon = MonitorFromRect(rc, MONITOR_DEFAULTTONEAREST);
         let mut mi = MONITORINFO {

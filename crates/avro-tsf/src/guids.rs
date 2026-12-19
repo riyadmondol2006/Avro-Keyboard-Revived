@@ -13,6 +13,9 @@ pub const PROFILE_BN_IN: GUID = GUID::from_u128(0x568af11e_0554_4575_9ee0_3386ff
 pub const LANGBAR_ITEM: GUID = GUID::from_u128(0x24191dc2_5633_467b_8841_6e3d0ff8b077);
 /// Global compartment holding the Bangla/English mode, shared by all apps.
 pub const COMPARTMENT_MODE: GUID = GUID::from_u128(0xc3aabfc5_c92f_433c_91a5_715b550be928);
+/// Global compartment the floating bar bumps after it changed the settings
+/// file, so every application applies the change at once.
+pub const COMPARTMENT_RELOAD: GUID = GUID::from_u128(0xe82c8d8d_a1af_4070_ba6b_d33403f4babd);
 /// Preserved key: the Bangla/English shortcut.
 pub const PRESERVED_TOGGLE: GUID = GUID::from_u128(0x65ecbfe7_55cc_4118_bc91_7af08b3dde3d);
 
