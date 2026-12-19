@@ -53,7 +53,9 @@ OpenBangla / iAvro / ibus-avro reports):
 | On Linux, the word vanishes when you click elsewhere; the space ends up before the word | Text is committed on focus loss, and the word and the space are committed together. |
 | Old, tiny, hard-to-read interface | Big, clear windows with a **Bangla interface by default**, adjustable text size, high-contrast mode, a welcome guide, a practice box and a printable cheat sheet. |
 | No updates for years, manual downloads | **Automatic, signed updates** (Ed25519-signed checksums), on by default, can be turned off. |
-| Lost my own autocorrect words after upgrading | Your words live in their own file and are never overwritten. |
+| Lost my own autocorrect words after upgrading | Your words live in their own file and are never overwritten, and **My words** can bring in the words from the original Avro Keyboard on the same PC. |
+| Text from old SutonnyMJ/Bijoy documents shows as `Avwg evsjvq` | **Fix old Bijoy text** turns it into normal Bangla (and back) with paste and copy. |
+| Phone numbers and OTP codes come out as ১২৩ | An option types numbers in English while you type Bangla. |
 
 Everything that made Avro great stays: the same Avro Phonetic rules (ported line by
 line from the original Delphi source), the 160,000-word suggestion dictionary,

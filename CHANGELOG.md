@@ -8,13 +8,25 @@
   keyboard on by itself if another keyboard is active. It also shows the typing style (with a menu to
   change it) and has a settings button. Drag it anywhere and it stays there; make it smaller or hide it
   from its menu or from **Look**. It never takes the keyboard focus from the program you type in, hides
-  over full-screen videos and games, and follows the text size and high-contrast settings.
+  over full-screen videos and games, follows the text size and high-contrast settings, warns when Caps
+  Lock is on (it changes the Bangla letters), and shows a one-time hint where to click. It starts with
+  Windows; **Look** has a switch to turn that off.
+- **Fix old Bijoy text:** text written with the old Bijoy fonts (SutonnyMJ) shows up as `Avwg evsjvq`
+  anywhere else. Paste it into the new page (from **Home** or **Help**) and get আমি বাংলায় back — or
+  the other way round, for people who must send Bijoy text.
+- **Bring your words from the old Avro Keyboard** (Windows): **My words** finds the original Avro on the
+  computer and brings in the words you added and the suggestions you used to pick.
+- **Numbers in English** (Typing page): for phone numbers, OTP codes and forms that do not accept ১২৩.
+- **Today's date in Bangla:** type `tarikh` and the suggestions include today's date, e.g.
+  ২০ ডিসেম্বর ২০২৬ and ৫ পৌষ ১৪৩৩ বঙ্গাব্দ (Bangladesh calendar).
 - **Windows 7 and 8**, and **32-bit Windows**: one installer for Windows 7 SP1 to Windows 11, 32-bit and
   64-bit. On Windows 7, Bangla text uses the Vrinda font when Nirmala UI is not installed.
 - **A friendlier settings window:** a new home page that says in one sentence whether Bangla typing is
-  ready, with one big button to fix it; the switching keys drawn as real keys; six clear pages; nine short
-  typing lessons with a ✓ when you get it right; pictures of the fixed keyboards; plainer Bangla
-  everywhere.
+  ready, with one big button to fix it; the switching keys drawn as real keys; six clear pages; ten short
+  typing lessons with a ✓ when you get it right — including how to pick the right word from the
+  suggestion list; pictures of the fixed keyboards (kept behind one button for people who know one);
+  plainer Bangla everywhere; turning on old Bijoy output asks first.
+- **Simpler installer:** Install → Finish. Uninstalling also removes Bangla from your keyboard list.
 
 ### Faster and lighter
 - The settings window uses about a seventh of the memory (about 30 MB instead of 230 MB) and almost no
@@ -26,6 +38,22 @@
   bar never interrupts a word you are typing.
 
 ### Fixed
+- **Updates:** a failed or interrupted update can no longer leave the computer without the program, old
+  downloads are cleaned up, and laptops on battery get updates too.
+- **Settings are never lost:** a damaged settings file is kept aside (and you are told) instead of being
+  replaced by defaults; the Linux and Mac menus and the floating bar change only the one setting instead
+  of saving an old copy over newer ones; a word list that cannot be read is never replaced by an empty
+  one.
+- **Windows typing:** fast typing keeps every word and space in order; the বাংলা / English sign appears
+  only in the program you are typing in (not in every open program); password boxes are left alone;
+  English mode always types English letters, even when Windows puts one of its own Bangla layouts
+  underneath; a word is no longer lost when a program refuses an edit; the taskbar button's menu opens;
+  the suggestion window is larger on Windows 7.
+- **Typing everywhere:** turning off "fix common misspellings" now really turns it off; looking through
+  the suggestions no longer remembers a choice you did not make; Backspace after the number-pad dot
+  removes it.
+- **Linux:** fixed keyboards no longer swallow keys they have no Bangla letter for (such as the number
+  pad), Right Alt no longer gets stuck after switching windows, and password fields are left alone.
 - Saving remembered choices no longer rewrites choices made in other programs at the same time.
 - The settings window no longer undoes changes made from the floating bar while it is open.
 
