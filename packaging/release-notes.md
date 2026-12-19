@@ -8,6 +8,9 @@
 | **Fedora / openSUSE** | `avro-keyboard-revived-@VERSION@-1.x86_64.rpm` | Double-click it to install (or `sudo dnf install ./avro-keyboard-revived-@VERSION@-1.x86_64.rpm`). |
 | **Other Linux** | `avro-keyboard-revived-@VERSION@-linux-x86_64.tar.gz` | Extract it and run `sudo ./install.sh`. |
 
+> **Windows shows a blue "Windows protected your PC" box?** That happens with new programs that are not yet well known to Windows. Click **More info**, then **Run anyway**.
+> (নীল রঙের «Windows protected your PC» লেখা এলে **More info** চাপুন, তারপর **Run anyway** চাপুন।)
+
 After installing, open **Avro Keyboard Revived** — a short welcome guide turns on Bangla typing and lets you practise.
 
 **Switching between Bangla and English**
