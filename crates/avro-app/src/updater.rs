@@ -393,7 +393,15 @@ fn clear_downloads() {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_file() && path.file_name().is_some_and(|n| n != LOCK_FILE) {
+        // Leave files from the last hour: another check may be downloading
+        // right now (only Windows has the update lock).
+        let recent = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_none_or(|age| age < std::time::Duration::from_secs(3600));
+        if path.is_file() && !recent && path.file_name().is_some_and(|n| n != LOCK_FILE) {
             let _ = fs::remove_file(&path);
         }
     }
@@ -567,18 +575,26 @@ fn platform_install(file: &Path) -> Result<Installed, String> {
 /// waits for would be lost if the user cancels the installer.
 #[cfg(target_os = "windows")]
 fn start_installer_for_user(file: &Path) -> Result<Installed, String> {
-    std::process::Command::new(file)
-        .args([
-            "/SILENT",
-            "/SUPPRESSMSGBOXES",
-            "/NORESTART",
-            "/SP-",
-            "/UPDATE=1",
-            "/RELAUNCH=1",
-        ])
-        .spawn()
-        .map(|_| Installed::InstallerStarted)
-        .map_err(|e| format!("could not start the installer: {e}"))
+    const ARGS: [&str; 6] = [
+        "/SILENT",
+        "/SUPPRESSMSGBOXES",
+        "/NORESTART",
+        "/SP-",
+        "/UPDATE=1",
+        "/RELAUNCH=1",
+    ];
+    match std::process::Command::new(file).args(ARGS).spawn() {
+        Ok(_) => Ok(Installed::InstallerStarted),
+        // ERROR_ELEVATION_REQUIRED: an installer that asks for administrator
+        // rights in its manifest cannot be started directly; start it the
+        // way Explorer does, which shows Windows' prompt.
+        Err(e) if e.raw_os_error() == Some(740) => {
+            avro_tsf::register::shell_open(&file.to_string_lossy(), &ARGS.join(" "))
+                .map(|()| Installed::InstallerStarted)
+                .map_err(|e| format!("could not start the installer: {e}"))
+        }
+        Err(e) => Err(format!("could not start the installer: {e}")),
+    }
 }
 
 /// The daily SYSTEM task. Nobody is watching, so wait for the installer and

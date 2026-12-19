@@ -940,7 +940,11 @@ impl App {
                 if self.saves_in_flight.get() > 0 {
                     return Task::none();
                 }
-                let disk = Config::load();
+                // A file being written or damaged right now is ignored:
+                // adopting defaults from it would later be saved.
+                let Ok(disk) = Config::try_load() else {
+                    return Task::none();
+                };
                 if disk != self.config {
                     log::info!("the settings were changed by another program: reloading");
                     let typing = disk.typing != self.config.typing;

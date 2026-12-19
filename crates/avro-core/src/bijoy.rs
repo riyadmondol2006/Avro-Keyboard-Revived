@@ -918,6 +918,16 @@ fn bijoy_glyphs(text: &str) -> Vec<(String, Glyph)> {
             let key: String = v.get(i..i + n)?.iter().collect();
             table.get(&key).map(|(u, k)| (n, u.clone(), *k))
         });
+        // Glyphs whose meaning depends on what comes before them.
+        let after_letter = matches!(
+            out.last(),
+            Some((_, Glyph::Cons | Glyph::Half | Glyph::Phala))
+        );
+        if let Some(g) = bijoy52_glyph(v[i], after_letter) {
+            out.push(g);
+            i += 1;
+            continue;
+        }
         match found {
             Some((n, u, k)) => {
                 out.push((u, k));
@@ -930,6 +940,28 @@ fn bijoy_glyphs(text: &str) -> Vec<(String, Glyph)> {
         }
     }
     out
+}
+
+/// Four codes mean something else in the SutonnyMJ fonts of today's Bijoy
+/// ("Bijoy 52", what nearly all documents use) than in the older encoding
+/// [`unicode_to_bijoy`] writes. Read with the old meaning, common words come
+/// out as the well-known garbles শিড়্গা, আলস্নাহ, শান্ত্মি, শুরম্ন. Where the
+/// two meanings can be told apart by what comes before, the old one still
+/// wins at the start of a cluster (so this converter's own output reads
+/// back), the Bijoy 52 one after a letter.
+fn bijoy52_glyph(c: char, after_letter: bool) -> Option<(String, Glyph)> {
+    let (u, k) = match (c, after_letter) {
+        // ক্ষ (the old ড়্গ is very rare).
+        ('\u{FF}', _) => ("\u{995}\u{9CD}\u{9B7}", Glyph::Cons),
+        // ল-ফলা after a letter (আল্লাহ); স্ন at the start (স্নান).
+        ('\u{F8}', true) => ("\u{9CD}\u{9B2}", Glyph::Phala),
+        // ত-ফলা after a letter (শান্তি); ত্ম at the start (আত্মা).
+        ('\u{CD}', true) => ("\u{9CD}\u{9A4}", Glyph::Phala),
+        // উ-কার after a letter (শুরু); ম্ন at the start.
+        ('\u{E6}', true) => ("\u{9C1}", Glyph::Kar),
+        _ => return None,
+    };
+    Some((u.to_string(), k))
 }
 
 /// Read one consonant cluster starting at `g[i]`: half forms, consonants
@@ -1050,8 +1082,19 @@ pub fn bijoy_to_unicode(text: &str) -> String {
                 i += 1;
             }
             Glyph::Kar => {
-                out.push_str(u);
-                i += 1;
+                // ঁ typed before the kar it sits on (`cuvP` পাঁচ): the kar
+                // comes first in Unicode.
+                if u == "\u{981}"
+                    && let Some((next, Glyph::Kar)) = g.get(i + 1)
+                    && next != "\u{981}"
+                {
+                    out.push_str(next);
+                    out.push_str(u);
+                    i += 2;
+                } else {
+                    out.push_str(u);
+                    i += 1;
+                }
             }
             Glyph::Hasanta | Glyph::Other => {
                 out.push_str(u);
@@ -1214,6 +1257,18 @@ mod tests {
         // `ú` (্প) is not written by the converter above but common in
         // SutonnyMJ documents.
         assert_eq!(u("m¤úv`K"), "সম্পাদক");
+        // Today's Bijoy (SutonnyMJ / Bijoy 52) codes that mean something
+        // else in the older encoding.
+        assert_eq!(u("wkÿv"), "শিক্ষা");
+        assert_eq!(u("ïiæ"), "শুরু");
+        assert_eq!(u("Avjøvn"), "আল্লাহ");
+        assert_eq!(u("kvwšÍ"), "শান্তি");
+        assert_eq!(u("wm×všÍ"), "সিদ্ধান্ত");
+        assert_eq!(u("AvšÍR©vwZK"), "আন্তর্জাতিক");
+        assert_eq!(u("cuvP"), "পাঁচ");
+        // ... while the older encoding's own words still read back.
+        assert_eq!(u("AvÍv"), "আত্মা");
+        assert_eq!(u("øvb"), "স্নান");
         // Text decoded as Latin-1 (C1 controls instead of † ‡ ...).
         assert_eq!(u("\u{86}Kgb"), "কেমন");
         // Unicode Bangla and characters that are no glyph stay.

@@ -28,8 +28,8 @@ use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::System::Variant::{VARIANT, VT_UNKNOWN};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyboardLayoutNameW, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, SendInput, VIRTUAL_KEY,
+    GetKeyboardLayout, GetKeyboardLayoutNameW, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS,
+    KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -247,14 +247,26 @@ impl TextService {
 }
 
 /// Is one of Windows' own Bangla keyboard layouts (INSCRIPT, Bangladesh)
-/// active under the input method? Layout ids end in the layout's language.
+/// active under the input method?
+///
+/// The keyboard id's high half is the layout underneath: normally the US
+/// layout (`0409`, seen on CI as `04090845`), and only then do keys go
+/// straight to the program (which games and shortcuts such as Gmail's
+/// need). After some language switches it is a Bangla layout (`04450445`).
+/// Layouts with an extra variant number (`Fxxx`) are looked up by name.
 fn bangla_layout_underneath() -> bool {
-    let mut name = [0u16; 9];
-    if unsafe { GetKeyboardLayoutNameW(&mut name) }.is_err() {
-        return false;
-    }
-    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-    let id = u32::from_str_radix(&String::from_utf16_lossy(&name[..len]), 16).unwrap_or(0);
+    let hkl = unsafe { GetKeyboardLayout(0) }.0 as usize;
+    let layout = ((hkl >> 16) & 0xffff) as u32;
+    let id = if layout & 0xf000 == 0xf000 {
+        let mut name = [0u16; 9];
+        if unsafe { GetKeyboardLayoutNameW(&mut name) }.is_err() {
+            return false;
+        }
+        let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+        u32::from_str_radix(&String::from_utf16_lossy(&name[..len]), 16).unwrap_or(0)
+    } else {
+        layout
+    };
     matches!(id & 0xffff, 0x0445 | 0x0845)
 }
 

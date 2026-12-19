@@ -290,6 +290,33 @@ pub fn disable_for_current_user() -> windows_core::Result<()> {
     result
 }
 
+/// Start a program the way Explorer does: if it needs administrator rights,
+/// Windows shows its usual prompt (starting it directly fails with error
+/// 740 instead).
+pub fn shell_open(file: &str, params: &str) -> Result<(), String> {
+    let f = wide_z(file);
+    let p = wide_z(params);
+    let r = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            PCWSTR(f.as_ptr()),
+            PCWSTR(p.as_ptr()),
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    // Values above 32 mean success.
+    if r.0 as isize > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "Windows could not start it (code {})",
+            r.0 as isize
+        ))
+    }
+}
+
 /// Start the settings app (installed next to the `tsf` folder).
 pub fn launch_settings_app() {
     let Ok(dll) = dll_path() else { return };
