@@ -73,7 +73,6 @@ jobs:
           reg query "HKLM\SOFTWARE\Classes\CLSID\{68624540-4290-49B7-88B0-4053F4276758}\InprocServer32"
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
       - name: Type in Notepad
-        continue-on-error: true
         run: target\release\examples\e2e_notepad.exe
       - name: Text service log
         if: always()
