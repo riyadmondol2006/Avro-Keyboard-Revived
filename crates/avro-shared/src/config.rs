@@ -191,6 +191,22 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 pub struct ConfigWatcher {
     config: Config,
     stamp: Option<SystemTime>,
+    words_stamp: Option<SystemTime>,
+    choices_stamp: Option<SystemTime>,
+}
+
+/// Which user data files changed (see [`ConfigWatcher::poll_user_data`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UserDataChanges {
+    /// `my-autocorrect.txt` changed: reload the autocorrect list.
+    pub words: bool,
+    /// The remembered-choices file changed: refresh the choice memory.
+    pub choices: bool,
+}
+
+fn mtime(p: Option<std::path::PathBuf>) -> Option<SystemTime> {
+    p.and_then(|p| fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok())
 }
 
 impl Default for ConfigWatcher {
@@ -204,7 +220,23 @@ impl ConfigWatcher {
         Self {
             stamp: Config::modified(),
             config: Config::load(),
+            words_stamp: mtime(paths::user_autocorrect_file()),
+            choices_stamp: mtime(paths::choices_file()),
         }
+    }
+
+    /// Did the user's own word lists change? Applying these never needs to
+    /// interrupt the word being typed.
+    pub fn poll_user_data(&mut self) -> UserDataChanges {
+        let words = mtime(paths::user_autocorrect_file());
+        let choices = mtime(paths::choices_file());
+        let c = UserDataChanges {
+            words: words != self.words_stamp,
+            choices: choices != self.choices_stamp,
+        };
+        self.words_stamp = words;
+        self.choices_stamp = choices;
+        c
     }
 
     pub fn config(&self) -> &Config {

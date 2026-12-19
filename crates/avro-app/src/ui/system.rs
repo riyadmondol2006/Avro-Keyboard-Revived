@@ -14,16 +14,19 @@ pub fn background<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> impl Future<Output = Result<T, String>> {
     let (tx, rx) = oneshot::channel();
-    let spawned = std::thread::Builder::new().name("avro-settings-worker".into()).spawn(move || {
-        let result = std::panic::catch_unwind(AssertUnwindSafe(work))
-            .unwrap_or_else(|_| Err("internal error (the background task crashed)".into()));
-        let _ = tx.send(result);
-    });
+    let spawned = std::thread::Builder::new()
+        .name("avro-settings-worker".into())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(AssertUnwindSafe(work))
+                .unwrap_or_else(|_| Err("internal error (the background task crashed)".into()));
+            let _ = tx.send(result);
+        });
     async move {
         if let Err(e) = spawned {
             return Err(format!("could not start a background task: {e}"));
         }
-        rx.await.unwrap_or_else(|_| Err("internal error (the background task stopped)".into()))
+        rx.await
+            .unwrap_or_else(|_| Err("internal error (the background task stopped)".into()))
     }
 }
 
@@ -39,11 +42,13 @@ pub struct Worker {
 impl Worker {
     pub fn new() -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<Job>();
-        let spawned = std::thread::Builder::new().name("avro-settings-io".into()).spawn(move || {
-            while let Ok(job) = rx.recv() {
-                job();
-            }
-        });
+        let spawned = std::thread::Builder::new()
+            .name("avro-settings-io".into())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    job();
+                }
+            });
         if let Err(e) = spawned {
             log::error!("could not start the file worker: {e}");
         }
@@ -68,7 +73,8 @@ impl Worker {
             if !sent {
                 return Err("internal error (the file worker is not running)".into());
             }
-            rx.await.unwrap_or_else(|_| Err("internal error (the file task stopped)".into()))
+            rx.await
+                .unwrap_or_else(|_| Err("internal error (the file task stopped)".into()))
         }
     }
 }
@@ -77,8 +83,12 @@ impl Worker {
 /// (`xdg-open` on Linux, `open` on macOS, `start` on Windows).
 pub fn open(target: &str) -> Result<(), String> {
     let mut cmd = open_command(target);
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let mut child = cmd.spawn().map_err(|e| format!("could not open {target}: {e}"))?;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("could not open {target}: {e}"))?;
     // Reap the helper process when it exits.
     std::thread::spawn(move || {
         let _ = child.wait();
@@ -92,7 +102,8 @@ fn open_command(target: &str) -> Command {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut cmd = Command::new("cmd");
     // The empty "" is the window title `start` expects before the target.
-    cmd.args(["/C", "start", "", target]).creation_flags(CREATE_NO_WINDOW);
+    cmd.args(["/C", "start", "", target])
+        .creation_flags(CREATE_NO_WINDOW);
     cmd
 }
 
@@ -122,7 +133,8 @@ mod tests {
     fn background_returns_result_and_survives_panics() {
         let ok = iced::futures::executor::block_on(background(|| Ok(41 + 1)));
         assert_eq!(ok, Ok(42));
-        let err: Result<(), String> = iced::futures::executor::block_on(background(|| panic!("boom")));
+        let err: Result<(), String> =
+            iced::futures::executor::block_on(background(|| panic!("boom")));
         assert!(err.is_err());
     }
 

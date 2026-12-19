@@ -46,7 +46,11 @@ pub struct Colors {
 
 impl Colors {
     pub fn new(high_contrast: bool) -> Self {
-        if high_contrast { Self::HIGH_CONTRAST } else { Self::LIGHT }
+        if high_contrast {
+            Self::HIGH_CONTRAST
+        } else {
+            Self::LIGHT
+        }
     }
 
     pub const LIGHT: Colors = Colors {
@@ -116,7 +120,11 @@ impl Colors {
     /// text selection and scrollbars).
     pub fn theme(&self) -> Theme {
         Theme::custom(
-            if self.high_contrast { "Avro high contrast" } else { "Avro" },
+            if self.high_contrast {
+                "Avro high contrast"
+            } else {
+                "Avro"
+            },
             iced::theme::Palette {
                 background: self.bg,
                 text: self.text,
@@ -132,20 +140,32 @@ impl Colors {
 pub const RADIUS: f32 = 10.0;
 
 fn border(color: Color, width: f32, radius: f32) -> Border {
-    Border { color, width, radius: radius.into() }
+    Border {
+        color,
+        width,
+        radius: radius.into(),
+    }
 }
 
 // ---------------------------------------------------------------- containers
 
 pub fn page(c: Colors) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style { background: Some(c.bg.into()), text_color: Some(c.text), ..Default::default() }
+    move |_| container::Style {
+        background: Some(c.bg.into()),
+        text_color: Some(c.text),
+        ..Default::default()
+    }
 }
 
 pub fn sidebar(c: Colors) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(c.sidebar.into()),
         text_color: Some(c.on_sidebar),
-        border: if c.high_contrast { border(c.border, 0.0, 0.0) } else { Border::default() },
+        border: if c.high_contrast {
+            border(c.border, 0.0, 0.0)
+        } else {
+            Border::default()
+        },
         ..Default::default()
     }
 }
@@ -154,11 +174,26 @@ pub fn card(c: Colors) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(c.surface.into()),
         text_color: Some(c.text),
-        border: border(if c.high_contrast { c.border } else { color!(0xD5D1C8) }, c.line(), RADIUS),
+        border: border(
+            if c.high_contrast {
+                c.border
+            } else {
+                color!(0xD5D1C8)
+            },
+            c.line(),
+            RADIUS,
+        ),
         shadow: if c.high_contrast {
             Shadow::default()
         } else {
-            Shadow { color: Color { a: 0.06, ..Color::BLACK }, offset: Vector::new(0.0, 1.0), blur_radius: 3.0 }
+            Shadow {
+                color: Color {
+                    a: 0.06,
+                    ..Color::BLACK
+                },
+                offset: Vector::new(0.0, 1.0),
+                blur_radius: 3.0,
+            }
         },
         ..Default::default()
     }
@@ -183,7 +218,14 @@ pub fn candidate_window(c: Colors) -> impl Fn(&Theme) -> container::Style {
         shadow: if c.high_contrast {
             Shadow::default()
         } else {
-            Shadow { color: Color { a: 0.18, ..Color::BLACK }, offset: Vector::new(0.0, 3.0), blur_radius: 10.0 }
+            Shadow {
+                color: Color {
+                    a: 0.18,
+                    ..Color::BLACK
+                },
+                offset: Vector::new(0.0, 3.0),
+                blur_radius: 10.0,
+            }
         },
         ..Default::default()
     }
@@ -272,7 +314,11 @@ pub fn primary_button(c: Colors) -> impl Fn(&Theme, button::Status) -> button::S
         let disabled = status == button::Status::Disabled;
         // Disabled: a pale button with dark text, still readable.
         let (bg, fg) = if disabled {
-            if c.high_contrast { (color!(0x000000), c.muted) } else { (color!(0xE2DED5), c.muted) }
+            if c.high_contrast {
+                (color!(0x000000), c.muted)
+            } else {
+                (color!(0xE2DED5), c.muted)
+            }
         } else if hovered(status) {
             (c.primary_hover, c.on_primary)
         } else {
@@ -318,9 +364,20 @@ pub fn danger_button(c: Colors) -> impl Fn(&Theme, button::Status) -> button::St
     move |_, status| {
         let hover = hovered(status);
         button::Style {
-            background: Some(if hover && !c.high_contrast { color!(0x8F1B12) } else { c.danger }.into()),
+            background: Some(
+                if hover && !c.high_contrast {
+                    color!(0x8F1B12)
+                } else {
+                    c.danger
+                }
+                .into(),
+            ),
             text_color: c.on_danger,
-            border: if c.high_contrast && hover { border(c.focus, 4.0, RADIUS) } else { border(c.danger, 0.0, RADIUS) },
+            border: if c.high_contrast && hover {
+                border(c.focus, 4.0, RADIUS)
+            } else {
+                border(c.danger, 0.0, RADIUS)
+            },
             shadow: Shadow::default(),
             snap: true,
         }
@@ -340,18 +397,35 @@ pub fn nav_button(c: Colors, selected: bool) -> impl Fn(&Theme, button::Status) 
             (c.sidebar, c.on_sidebar)
         };
         let ring = if hover && !selected {
-            border(if c.high_contrast { c.focus } else { c.on_sidebar }, 2.0, RADIUS)
+            border(
+                if c.high_contrast {
+                    c.focus
+                } else {
+                    c.on_sidebar
+                },
+                2.0,
+                RADIUS,
+            )
         } else if c.high_contrast && !selected {
             border(c.border, 1.0, RADIUS)
         } else {
             border(bg, 0.0, RADIUS)
         };
-        button::Style { background: Some(bg.into()), text_color: fg, border: ring, shadow: Shadow::default(), snap: true }
+        button::Style {
+            background: Some(bg.into()),
+            text_color: fg,
+            border: ring,
+            shadow: Shadow::default(),
+            snap: true,
+        }
     }
 }
 
 /// Large selectable cards (typing style, language, text size, toggles).
-pub fn choice_button(c: Colors, selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+pub fn choice_button(
+    c: Colors,
+    selected: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let hover = hovered(status);
         let b = if selected {
@@ -359,10 +433,25 @@ pub fn choice_button(c: Colors, selected: bool) -> impl Fn(&Theme, button::Statu
         } else if hover {
             border(c.focus, 3.0, RADIUS)
         } else {
-            border(if c.high_contrast { c.border } else { color!(0xB9B4A9) }, c.line(), RADIUS)
+            border(
+                if c.high_contrast {
+                    c.border
+                } else {
+                    color!(0xB9B4A9)
+                },
+                c.line(),
+                RADIUS,
+            )
         };
         button::Style {
-            background: Some(if selected || hover { c.surface_selected } else { c.surface }.into()),
+            background: Some(
+                if selected || hover {
+                    c.surface_selected
+                } else {
+                    c.surface
+                }
+                .into(),
+            ),
             text_color: c.text,
             border: b,
             shadow: Shadow::default(),
@@ -378,7 +467,11 @@ pub fn chip_button(c: Colors) -> impl Fn(&Theme, button::Status) -> button::Styl
         button::Style {
             background: Some(if hover { c.surface_selected } else { c.surface }.into()),
             text_color: c.text,
-            border: border(if hover { c.focus } else { c.primary }, if hover { 3.0 } else { 2.0 }, 24.0),
+            border: border(
+                if hover { c.focus } else { c.primary },
+                if hover { 3.0 } else { 2.0 },
+                24.0,
+            ),
             shadow: Shadow::default(),
             snap: true,
         }
@@ -390,9 +483,17 @@ pub fn link_button(c: Colors) -> impl Fn(&Theme, button::Status) -> button::Styl
     move |_, status| {
         let hover = hovered(status);
         button::Style {
-            background: if hover { Some(c.surface_selected.into()) } else { None },
+            background: if hover {
+                Some(c.surface_selected.into())
+            } else {
+                None
+            },
             text_color: if c.high_contrast { c.focus } else { c.primary },
-            border: border(if hover { c.focus } else { Color::TRANSPARENT }, 2.0, RADIUS),
+            border: border(
+                if hover { c.focus } else { Color::TRANSPARENT },
+                2.0,
+                RADIUS,
+            ),
             shadow: Shadow::default(),
             snap: true,
         }
@@ -404,7 +505,9 @@ pub fn link_button(c: Colors) -> impl Fn(&Theme, button::Status) -> button::Styl
 pub fn input(c: Colors) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
     move |_, status| {
         let b = match status {
-            text_input::Status::Focused { .. } => border(c.focus, if c.high_contrast { 4.0 } else { 3.0 }, RADIUS),
+            text_input::Status::Focused { .. } => {
+                border(c.focus, if c.high_contrast { 4.0 } else { 3.0 }, RADIUS)
+            }
             text_input::Status::Hovered => border(c.focus, 2.0, RADIUS),
             text_input::Status::Active => border(c.border, c.line(), RADIUS),
             text_input::Status::Disabled => border(c.muted, 1.0, RADIUS),
@@ -413,16 +516,28 @@ pub fn input(c: Colors) -> impl Fn(&Theme, text_input::Status) -> text_input::St
             background: Background::Color(c.surface),
             border: b,
             icon: c.muted,
-            placeholder: if c.high_contrast { color!(0xC8C8C8) } else { color!(0x5F6368) },
+            placeholder: if c.high_contrast {
+                color!(0xC8C8C8)
+            } else {
+                color!(0x5F6368)
+            },
             value: c.text,
-            selection: if c.high_contrast { color!(0x5C5200) } else { color!(0xB7E0CC) },
+            selection: if c.high_contrast {
+                color!(0x5C5200)
+            } else {
+                color!(0xB7E0CC)
+            },
         }
     }
 }
 
 pub fn progress(c: Colors) -> impl Fn(&Theme) -> progress_bar::Style {
     move |_| progress_bar::Style {
-        background: Background::Color(if c.high_contrast { color!(0x333333) } else { color!(0xDDD8CE) }),
+        background: Background::Color(if c.high_contrast {
+            color!(0x333333)
+        } else {
+            color!(0xDDD8CE)
+        }),
         bar: Background::Color(c.primary),
         border: border(c.border, 1.0, RADIUS),
     }
@@ -434,14 +549,27 @@ pub fn scrollbar(c: Colors) -> impl Fn(&Theme, scrollable::Status) -> scrollable
         let mut s = scrollable::default(theme, status);
         let active = matches!(
             status,
-            scrollable::Status::Hovered { is_vertical_scrollbar_hovered: true, .. }
-                | scrollable::Status::Dragged { is_vertical_scrollbar_dragged: true, .. }
+            scrollable::Status::Hovered {
+                is_vertical_scrollbar_hovered: true,
+                ..
+            } | scrollable::Status::Dragged {
+                is_vertical_scrollbar_dragged: true,
+                ..
+            }
         );
-        s.vertical_rail.background =
-            Some(Background::Color(if c.high_contrast { color!(0x262626) } else { color!(0xE4E0D7) }));
+        s.vertical_rail.background = Some(Background::Color(if c.high_contrast {
+            color!(0x262626)
+        } else {
+            color!(0xE4E0D7)
+        }));
         s.vertical_rail.border = border(Color::TRANSPARENT, 0.0, 8.0);
-        s.vertical_rail.scroller.background =
-            Background::Color(if active { c.primary_hover } else if c.high_contrast { c.text } else { color!(0x7A7F84) });
+        s.vertical_rail.scroller.background = Background::Color(if active {
+            c.primary_hover
+        } else if c.high_contrast {
+            c.text
+        } else {
+            color!(0x7A7F84)
+        });
         s.vertical_rail.scroller.border = border(Color::TRANSPARENT, 0.0, 8.0);
         s
     }
@@ -452,7 +580,13 @@ mod tests {
     use super::*;
 
     fn luminance(c: Color) -> f32 {
-        let f = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        let f = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
         0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
     }
 
@@ -484,11 +618,22 @@ mod tests {
                 (c.warn_fg, c.warn_bg),
                 (c.primary, c.surface),
                 // Disabled primary button.
-                (c.muted, if c.high_contrast { color!(0x000000) } else { color!(0xE2DED5) }),
+                (
+                    c.muted,
+                    if c.high_contrast {
+                        color!(0x000000)
+                    } else {
+                        color!(0xE2DED5)
+                    },
+                ),
             ];
             for (i, (fg, bg)) in pairs.iter().enumerate() {
                 let r = contrast(*fg, *bg);
-                assert!(r >= 4.5, "pair {i} of {} has contrast {r:.2}", if c.high_contrast { "HC" } else { "light" });
+                assert!(
+                    r >= 4.5,
+                    "pair {i} of {} has contrast {r:.2}",
+                    if c.high_contrast { "HC" } else { "light" }
+                );
             }
         }
     }

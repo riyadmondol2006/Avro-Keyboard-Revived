@@ -38,7 +38,14 @@ pub fn has_bangla(s: &str) -> bool {
 /// picked by fallback on Windows and macOS.
 pub fn font_for(s: &str, bold: bool) -> Font {
     let base = if has_bangla(s) { BANGLA } else { LATIN };
-    if bold { Font { weight: Weight::Bold, ..base } } else { base }
+    if bold {
+        Font {
+            weight: Weight::Bold,
+            ..base
+        }
+    } else {
+        base
+    }
 }
 
 /// Everything a view needs to know about the current look.
@@ -102,13 +109,21 @@ impl Ui {
 pub fn txt<'a>(content: impl IntoFragment<'a>, size: f32) -> Text<'a> {
     let content: Cow<'a, str> = content.into_fragment();
     let font = font_for(&content, false);
-    text(content).size(size).font(font).shaping(Shaping::Advanced).wrapping(Wrapping::WordOrGlyph)
+    text(content)
+        .size(size)
+        .font(font)
+        .shaping(Shaping::Advanced)
+        .wrapping(Wrapping::WordOrGlyph)
 }
 
 pub fn bold<'a>(content: impl IntoFragment<'a>, size: f32) -> Text<'a> {
     let content: Cow<'a, str> = content.into_fragment();
     let font = font_for(&content, true);
-    text(content).size(size).font(font).shaping(Shaping::Advanced).wrapping(Wrapping::WordOrGlyph)
+    text(content)
+        .size(size)
+        .font(font)
+        .shaping(Shaping::Advanced)
+        .wrapping(Wrapping::WordOrGlyph)
 }
 
 pub fn body<'a>(ui: Ui, content: impl IntoFragment<'a>) -> Text<'a> {
@@ -132,7 +147,11 @@ fn button_label<'a>(ui: Ui, label: impl IntoFragment<'a>) -> Text<'a> {
 }
 
 /// Filled main-action button. `on_press = None` shows it disabled.
-pub fn primary<'a>(ui: Ui, label: impl IntoFragment<'a>, on_press: Option<Message>) -> Element<'a, Message> {
+pub fn primary<'a>(
+    ui: Ui,
+    label: impl IntoFragment<'a>,
+    on_press: Option<Message>,
+) -> Element<'a, Message> {
     button(button_label(ui, label))
         .padding(ui.button_padding())
         .style(style::primary_button(ui.c))
@@ -140,7 +159,11 @@ pub fn primary<'a>(ui: Ui, label: impl IntoFragment<'a>, on_press: Option<Messag
         .into()
 }
 
-pub fn secondary<'a>(ui: Ui, label: impl IntoFragment<'a>, on_press: Option<Message>) -> Element<'a, Message> {
+pub fn secondary<'a>(
+    ui: Ui,
+    label: impl IntoFragment<'a>,
+    on_press: Option<Message>,
+) -> Element<'a, Message> {
     button(button_label(ui, label))
         .padding(ui.button_padding())
         .style(style::secondary_button(ui.c))
@@ -166,23 +189,40 @@ pub fn link<'a>(ui: Ui, label: impl IntoFragment<'a>, on_press: Message) -> Elem
 
 /// A white card around a group of controls.
 pub fn card<'a>(ui: Ui, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    container(content).padding(ui.gap(22.0)).width(Length::Fill).style(style::card(ui.c)).into()
+    container(content)
+        .padding(ui.gap(22.0))
+        .width(Length::Fill)
+        .style(style::card(ui.c))
+        .into()
 }
 
 /// A labelled message: the bold label word says what kind of message it is
 /// (so the meaning never depends on colour alone).
-pub fn notice<'a>(ui: Ui, kind: NoticeKind, message: impl IntoFragment<'a>, details: Option<String>) -> Element<'a, Message> {
+pub fn notice<'a>(
+    ui: Ui,
+    kind: NoticeKind,
+    message: impl IntoFragment<'a>,
+    details: Option<String>,
+) -> Element<'a, Message> {
     let label = match kind {
         NoticeKind::Ok => s::LABEL_DONE,
         NoticeKind::Error => s::LABEL_PROBLEM,
         NoticeKind::Info => s::LABEL_NOTE,
         NoticeKind::Warning => s::LABEL_WARNING,
     };
-    let mut col = column![bold(format!("{}:", ui.t(label)), ui.body()), txt(message, ui.body())].spacing(ui.gap(4.0));
+    let mut col = column![
+        bold(format!("{}:", ui.t(label)), ui.body()),
+        txt(message, ui.body())
+    ]
+    .spacing(ui.gap(4.0));
     if let Some(d) = details {
         col = col.push(txt(ui.fill(s::DETAILS, &[&d]), ui.small()));
     }
-    container(col).padding(ui.gap(16.0)).width(Length::Fill).style(style::notice(ui.c, kind)).into()
+    container(col)
+        .padding(ui.gap(16.0))
+        .width(Length::Fill)
+        .style(style::notice(ui.c, kind))
+        .into()
 }
 
 /// On/off switch drawn with containers, followed by the word "On"/"Off".
@@ -190,7 +230,10 @@ fn switch<'a>(ui: Ui, on: bool) -> Element<'a, Message> {
     let h = ui.gap(32.0);
     let w = h * 1.9;
     let knob = h - 8.0;
-    let knob_el = container(space()).width(knob).height(knob).style(style::switch_knob(ui.c, on, knob));
+    let knob_el = container(space())
+        .width(knob)
+        .height(knob)
+        .style(style::switch_knob(ui.c, on, knob));
     let track = container(knob_el)
         .width(w)
         .height(h)
@@ -199,7 +242,10 @@ fn switch<'a>(ui: Ui, on: bool) -> Element<'a, Message> {
         .align_y(Alignment::Center)
         .style(style::switch_track(ui.c, on, h));
     let word = bold(ui.t(if on { s::ON } else { s::OFF }), ui.body()).width(Length::Shrink);
-    row![track, word].spacing(ui.gap(10.0)).align_y(Alignment::Center).into()
+    row![track, word]
+        .spacing(ui.gap(10.0))
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// A whole-row toggle: title, explanation and an on/off switch. The entire
@@ -216,11 +262,17 @@ pub fn toggle_with<'a>(
     msg: Message,
     extra: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let mut texts = column![bold(ui.t(title), ui.body()).color(ui.c.text), muted(ui, ui.t(desc))].spacing(ui.gap(4.0));
+    let mut texts = column![
+        bold(ui.t(title), ui.body()).color(ui.c.text),
+        muted(ui, ui.t(desc))
+    ]
+    .spacing(ui.gap(4.0));
     if let Some(e) = extra {
         texts = texts.push(e);
     }
-    let content = row![texts.width(Length::Fill), switch(ui, on)].spacing(ui.gap(16.0)).align_y(Alignment::Center);
+    let content = row![texts.width(Length::Fill), switch(ui, on)]
+        .spacing(ui.gap(16.0))
+        .align_y(Alignment::Center);
     button(content)
         .width(Length::Fill)
         .padding(ui.gap(16.0))
@@ -234,11 +286,20 @@ fn radio_mark<'a>(ui: Ui, selected: bool) -> Element<'a, Message> {
     let size = ui.gap(30.0);
     let dot = size * 0.5;
     let inner: Element<'a, Message> = if selected {
-        container(space()).width(dot).height(dot).style(style::radio_dot(ui.c, dot)).into()
+        container(space())
+            .width(dot)
+            .height(dot)
+            .style(style::radio_dot(ui.c, dot))
+            .into()
     } else {
         space().into()
     };
-    container(inner).width(size).height(size).center(size).style(style::radio_ring(ui.c, selected, size)).into()
+    container(inner)
+        .width(size)
+        .height(size)
+        .center(size)
+        .style(style::radio_ring(ui.c, selected, size))
+        .into()
 }
 
 /// A big selectable card with a radio mark, a title and optional lines.
@@ -281,15 +342,23 @@ pub fn labelled_input<'a>(
         .on_input(on_input)
         .on_submit_maybe(on_submit)
         .size(size)
-        .font(font_for(if value.is_empty() { placeholder } else { value }, false))
+        .font(font_for(
+            if value.is_empty() { placeholder } else { value },
+            false,
+        ))
         .padding(ui.gap(14.0))
         .style(style::input(ui.c));
-    column![bold(label, ui.body()).color(ui.c.text), input].spacing(ui.gap(8.0)).into()
+    column![bold(label, ui.body()).color(ui.c.text), input]
+        .spacing(ui.gap(8.0))
+        .into()
 }
 
 /// Vertical scrolling area with a wide scrollbar.
 pub fn scroll<'a>(ui: Ui, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    let bar = scrollable::Scrollbar::new().width(14).scroller_width(14).spacing(ui.gap(10.0));
+    let bar = scrollable::Scrollbar::new()
+        .width(14)
+        .scroller_width(14)
+        .spacing(ui.gap(10.0));
     scrollable(content)
         .direction(scrollable::Direction::Vertical(bar))
         .width(Length::Fill)
@@ -302,7 +371,11 @@ impl Colors {
     /// Colour for small coloured text such as "Selected" (readable on
     /// surfaces in both themes).
     pub fn primary_text(&self) -> iced::Color {
-        if self.high_contrast { self.focus } else { self.primary }
+        if self.high_contrast {
+            self.focus
+        } else {
+            self.primary
+        }
     }
 }
 

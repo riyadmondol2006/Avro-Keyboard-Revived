@@ -29,7 +29,11 @@ fn render(dir: &std::path::Path, name: &str, app: &App, size: (f32, f32)) {
     let path = dir.join(format!("{name}.png"));
     // `matches_image` writes the file when it does not exist yet.
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if entry.file_name().to_string_lossy().starts_with(&format!("{name}-")) {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(&format!("{name}-"))
+        {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -58,7 +62,10 @@ fn render_all_pages() {
     for (lang, tag) in [(UiLanguage::Bangla, "bn"), (UiLanguage::English, "en")] {
         for step in 0..Welcome::STEPS {
             let mut a = app(lang, TextSize::Large, false);
-            a.welcome = Some(Welcome { step, from_help: false });
+            a.welcome = Some(Welcome {
+                step,
+                from_help: false,
+            });
             if step == 4 {
                 let _ = a.update(Message::WelcomeFill);
             }
@@ -70,11 +77,16 @@ fn render_all_pages() {
             a.page = page;
             match page {
                 Page::Practice => {
-                    let _ = a.update(Message::PracticeInput("ami tOmake bhalObasi. kSh ki krri".into()));
+                    let _ = a.update(Message::PracticeInput(
+                        "ami tOmake bhalObasi. kSh ki krri".into(),
+                    ));
                 }
                 Page::Typing => a.advanced_open = true,
                 Page::Words => {
-                    a.words.entries = vec![("bd".into(), "bangladesh".into()), ("dhk".into(), "Dhaka".into())];
+                    a.words.entries = vec![
+                        ("bd".into(), "bangladesh".into()),
+                        ("dhk".into(), "Dhaka".into()),
+                    ];
                     a.words.to = "sondhZa".into();
                     a.words.from = "sn".into();
                 }
@@ -84,15 +96,26 @@ fn render_all_pages() {
                             version: "1.1.0".into(),
                             notes: "## What's new\n- Faster suggestions\n- Bug fixes".into(),
                             page_url: "https://example.invalid".into(),
+                            ..Default::default()
                         },
                         progress: 0.42,
                     };
                 }
                 _ => {}
             }
-            render(&dir, &format!("page-{page:?}-{tag}").to_lowercase(), &a, window);
+            render(
+                &dir,
+                &format!("page-{page:?}-{tag}").to_lowercase(),
+                &a,
+                window,
+            );
             // The whole page, to check what is below the fold.
-            render(&dir, &format!("full-{page:?}-{tag}").to_lowercase(), &a, (1100.0, 3400.0));
+            render(
+                &dir,
+                &format!("full-{page:?}-{tag}").to_lowercase(),
+                &a,
+                (1100.0, 3400.0),
+            );
         }
     }
 

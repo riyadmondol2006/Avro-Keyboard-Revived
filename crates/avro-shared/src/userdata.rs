@@ -44,10 +44,23 @@ pub fn save_choices(memory: &mut ChoiceMemory) -> io::Result<()> {
     // Merge with what other processes saved meanwhile (several apps may
     // each run their own engine).
     let mut merged = load_choices();
-    for (k, v) in memory.entries() {
+    for (k, v) in memory.dirty_entries() {
         merged.set(k, v);
     }
     write_atomic(&p, merged.serialize().as_bytes())?;
     memory.mark_saved();
     Ok(())
+}
+
+/// Forget every remembered choice (the "Forget my choices" button).
+pub fn clear_choices() -> io::Result<()> {
+    let p = paths::choices_file().ok_or_else(|| io::Error::other("no data directory"))?;
+    write_atomic(&p, ChoiceMemory::default().serialize().as_bytes())
+}
+
+/// Save this process's new choices, then reload the shared list (picks up
+/// choices made in other apps, or a list cleared by the settings app).
+pub fn refresh_choices(memory: &mut ChoiceMemory) {
+    let _ = save_choices(memory);
+    *memory = load_choices();
 }

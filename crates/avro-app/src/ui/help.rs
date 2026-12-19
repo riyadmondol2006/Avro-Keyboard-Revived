@@ -31,7 +31,10 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
         w::secondary(ui, ui.t(s::HELP_LOGS), Some(Message::OpenLogs)),
         w::muted(ui, ui.t(s::HELP_LOGS_DESC)),
         w::secondary(ui, ui.t(s::HELP_WEBSITE), Some(Message::OpenWebsite)),
-        w::muted(ui, format!("{}  {}", ui.t(s::HELP_WEBSITE_DESC), avro_shared::HOMEPAGE)),
+        w::muted(
+            ui,
+            format!("{}  {}", ui.t(s::HELP_WEBSITE_DESC), avro_shared::HOMEPAGE)
+        ),
     ]
     .spacing(ui.gap(14.0));
 
@@ -71,17 +74,38 @@ pub fn input_method(app: &App, ui: Ui) -> Element<'_, Message> {
         (Some(ImStatus::NotInstalled), _) => (NoticeKind::Error, s::IM_NOT_INSTALLED),
         (Some(ImStatus::Unknown(_)), _) => (NoticeKind::Info, s::IM_UNKNOWN),
     };
-    let mut col = column![w::h2(ui, ui.t(s::IM_HEADING)), w::notice(ui, kind, ui.t(text), None)].spacing(ui.gap(14.0));
+    let mut col = column![
+        w::h2(ui, ui.t(s::IM_HEADING)),
+        w::notice(ui, kind, ui.t(text), None)
+    ]
+    .spacing(ui.gap(14.0));
 
     let ready = matches!(im.status, Some(ImStatus::Ready));
-    let can_enable = !im.enabling && !im.checking && !matches!(im.status, Some(ImStatus::NotInstalled));
+    let can_enable =
+        !im.enabling && !im.checking && !matches!(im.status, Some(ImStatus::NotInstalled));
     let mut buttons = row![].spacing(ui.gap(14.0));
     if !ready {
-        let label = if im.enabling { s::IM_ENABLING } else { s::IM_ENABLE };
-        buttons = buttons.push(w::primary(ui, ui.t(label), can_enable.then_some(Message::ImEnable)));
+        let label = if im.enabling {
+            s::IM_ENABLING
+        } else {
+            s::IM_ENABLE
+        };
+        buttons = buttons.push(w::primary(
+            ui,
+            ui.t(label),
+            can_enable.then_some(Message::ImEnable),
+        ));
     }
-    buttons = buttons.push(w::secondary(ui, ui.t(s::IM_OPEN_SETTINGS), Some(Message::ImOpenSettings)));
-    buttons = buttons.push(w::secondary(ui, ui.t(s::IM_CHECK_AGAIN), (!im.checking).then_some(Message::ImRefresh)));
+    buttons = buttons.push(w::secondary(
+        ui,
+        ui.t(s::IM_OPEN_SETTINGS),
+        Some(Message::ImOpenSettings),
+    ));
+    buttons = buttons.push(w::secondary(
+        ui,
+        ui.t(s::IM_CHECK_AGAIN),
+        (!im.checking).then_some(Message::ImRefresh),
+    ));
     col = col.push(buttons.wrap().vertical_spacing(ui.gap(12.0)));
     if let Some(n) = &im.notice {
         col = col.push(n.view(ui));
@@ -90,20 +114,29 @@ pub fn input_method(app: &App, ui: Ui) -> Element<'_, Message> {
 }
 
 fn cheat_group<'a>(ui: Ui, group: &cheatsheet::Group) -> Element<'a, Message> {
-    let mut col = column![w::bold(ui.t(group.title), ui.body() * 1.15).color(ui.c.text)].spacing(ui.gap(8.0));
+    let mut col =
+        column![w::bold(ui.t(group.title), ui.body() * 1.15).color(ui.c.text)].spacing(ui.gap(8.0));
     if let Some(note) = group.note {
         col = col.push(w::muted(ui, ui.t(note)));
     }
     let cell_width = 132.0 * ui.scale;
-    let cells = group.entries.iter().fold(row![].spacing(ui.gap(10.0)), |r, e| {
-        let cell = column![
-            w::bold(cheatsheet::typed_label(e), ui.body()).color(ui.c.text),
-            w::txt(e.bangla.clone(), ui.h1()).color(ui.c.text),
-        ]
-        .spacing(ui.gap(2.0))
-        .align_x(Alignment::Center)
-        .width(Length::Fill);
-        r.push(container(cell).width(cell_width).padding(ui.gap(8.0)).style(style::card(ui.c)))
-    });
+    let cells = group
+        .entries
+        .iter()
+        .fold(row![].spacing(ui.gap(10.0)), |r, e| {
+            let cell = column![
+                w::bold(cheatsheet::typed_label(e), ui.body()).color(ui.c.text),
+                w::txt(e.bangla.clone(), ui.h1()).color(ui.c.text),
+            ]
+            .spacing(ui.gap(2.0))
+            .align_x(Alignment::Center)
+            .width(Length::Fill);
+            r.push(
+                container(cell)
+                    .width(cell_width)
+                    .padding(ui.gap(8.0))
+                    .style(style::card(ui.c)),
+            )
+        });
     col.push(cells.wrap().vertical_spacing(ui.gap(10.0))).into()
 }

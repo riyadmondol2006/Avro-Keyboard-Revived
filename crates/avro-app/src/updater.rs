@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 pub const RELEASE_PUBLIC_KEY: &str = "kEkqkiR6gbjCJ8LWKkiE1Nqu8c7mMTsCfID3sA4nwrk=";
 
 /// A release published on GitHub.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Release {
     /// Version without the leading `v`, e.g. `1.2.0`.
     pub version: String,
@@ -42,11 +42,11 @@ pub struct Release {
     pub notes: String,
     /// Web page of the release.
     pub page_url: String,
-    assets: Vec<Asset>,
+    pub(crate) assets: Vec<Asset>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-struct Asset {
+pub(crate) struct Asset {
     name: String,
     browser_download_url: String,
     #[serde(default)]

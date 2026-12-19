@@ -73,7 +73,10 @@ pub fn run() {
     }
     if let Err(e) = app.run() {
         log::error!("the settings window failed: {e}");
-        eprintln!("{}: could not open the settings window: {e}", avro_shared::APP_NAME);
+        eprintln!(
+            "{}: could not open the settings window: {e}",
+            avro_shared::APP_NAME
+        );
     }
 }
 
@@ -93,7 +96,9 @@ fn logo_rgba() -> Option<(u32, u32, Vec<u8>)> {
 
 fn window_icon() -> Option<window::Icon> {
     let (w, h, rgba) = logo_rgba()?;
-    window::icon::from_rgba(rgba, w, h).map_err(|e| log::warn!("invalid window icon: {e}")).ok()
+    window::icon::from_rgba(rgba, w, h)
+        .map_err(|e| log::warn!("invalid window icon: {e}"))
+        .ok()
 }
 
 // ---------------------------------------------------------------- pages and settings
@@ -110,7 +115,14 @@ pub enum Page {
 
 impl Page {
     /// Always the same order, Help last.
-    pub const ALL: [Page; 6] = [Page::Practice, Page::Typing, Page::Words, Page::Look, Page::Updates, Page::Help];
+    pub const ALL: [Page; 6] = [
+        Page::Practice,
+        Page::Typing,
+        Page::Words,
+        Page::Look,
+        Page::Updates,
+        Page::Help,
+    ];
 
     pub fn title(self) -> T {
         match self {
@@ -184,7 +196,10 @@ impl Flag {
 
     /// Does this flag change how text is typed?
     fn affects_typing(self) -> bool {
-        !matches!(self, Flag::HighContrast | Flag::ModeBanner | Flag::TypedLetters | Flag::AutoUpdate)
+        !matches!(
+            self,
+            Flag::HighContrast | Flag::ModeBanner | Flag::TypedLetters | Flag::AutoUpdate
+        )
     }
 
     pub fn texts(self) -> (T, T) {
@@ -221,7 +236,10 @@ pub fn text_size_name(size: TextSize) -> T {
 }
 
 pub fn parser_options(t: &EngineSettings) -> ParserOptions {
-    ParserOptions { jo_nukta: t.jo_nukta, colon_is_bisharga: t.colon_is_bisharga }
+    ParserOptions {
+        jo_nukta: t.jo_nukta,
+        colon_is_bisharga: t.colon_is_bisharga,
+    }
 }
 
 // ---------------------------------------------------------------- notices
@@ -266,11 +284,19 @@ pub struct Notice {
 
 impl Notice {
     pub fn new(kind: NoticeKind, text: Text) -> Self {
-        Self { kind, text, details: None }
+        Self {
+            kind,
+            text,
+            details: None,
+        }
     }
 
     pub fn error(t: T, details: impl Into<String>) -> Self {
-        Self { kind: NoticeKind::Error, text: Text::of(t), details: Some(details.into()) }
+        Self {
+            kind: NoticeKind::Error,
+            text: Text::of(t),
+            details: Some(details.into()),
+        }
     }
 
     pub fn view<'a>(&self, ui: Ui) -> Element<'a, Message> {
@@ -293,10 +319,21 @@ struct Practice {
 
 impl Practice {
     fn new() -> Self {
-        Self { input: String::new(), output: String::new(), copied: false, engine: Engine::default(), cache: HashMap::new() }
+        Self {
+            input: String::new(),
+            output: String::new(),
+            copied: false,
+            engine: Engine::default(),
+            cache: HashMap::new(),
+        }
     }
 
-    fn set_engine(&mut self, settings: &EngineSettings, autocorrect: Arc<AutoCorrect>, memory: ChoiceMemory) {
+    fn set_engine(
+        &mut self,
+        settings: &EngineSettings,
+        autocorrect: Arc<AutoCorrect>,
+        memory: ChoiceMemory,
+    ) {
         // Always show real Bangla here, even when Bijoy output is on.
         let mut settings = settings.clone();
         settings.output_bijoy = false;
@@ -428,6 +465,7 @@ pub enum Message {
     Nav(Page),
     Toggle(Flag),
     SetLayout(String),
+    SetShortcut(String),
     SetLanguage(UiLanguage),
     SetTextSize(TextSize),
     ToggleAdvanced,
@@ -482,7 +520,8 @@ impl App {
     fn boot() -> (App, Task<Message>) {
         let app = App::new(Config::load());
         let load = Task::perform(
-            app.io.run(|| Ok((userdata::load_user_autocorrect(), userdata::load_choices()))),
+            app.io
+                .run(|| Ok((userdata::load_user_autocorrect(), userdata::load_choices()))),
             Message::UserDataLoaded,
         );
         let im = app.refresh_im_task();
@@ -492,7 +531,10 @@ impl App {
     }
 
     fn new(config: Config) -> App {
-        let welcome = (!config.ui.setup_done).then_some(Welcome { step: 0, from_help: false });
+        let welcome = (!config.ui.setup_done).then_some(Welcome {
+            step: 0,
+            from_help: false,
+        });
         let logo = logo_rgba().map(|(w, h, px)| image::Handle::from_rgba(w, h, px));
         let mut app = App {
             config,
@@ -521,7 +563,11 @@ impl App {
     }
 
     fn ui(&self) -> Ui {
-        Ui { lang: self.config.ui.language, scale: self.config.ui.text_size.scale(), c: self.colors() }
+        Ui {
+            lang: self.config.ui.language,
+            scale: self.config.ui.text_size.scale(),
+            c: self.colors(),
+        }
     }
 
     fn autocorrect(&self) -> Arc<AutoCorrect> {
@@ -532,26 +578,35 @@ impl App {
     /// everything that shows typed Bangla.
     fn typing_changed(&mut self) {
         let typing = self.config.typing.clone();
-        self.practice.set_engine(&typing, self.autocorrect(), self.words.choices.clone());
+        self.practice
+            .set_engine(&typing, self.autocorrect(), self.words.choices.clone());
         self.cheat = cheatsheet::groups(parser_options(&typing));
         self.preview_candidates = preview_candidates(&typing);
     }
 
     fn save(&self) -> Task<Message> {
         let config = self.config.clone();
-        Task::perform(self.io.run(move || config.save().map_err(|e| e.to_string())), Message::Saved)
+        Task::perform(
+            self.io
+                .run(move || config.save().map_err(|e| e.to_string())),
+            Message::Saved,
+        )
     }
 
     fn save_words(&self) -> Task<Message> {
         let entries = self.words.entries.clone();
         Task::perform(
-            self.io.run(move || userdata::save_user_autocorrect(&entries).map_err(|e| e.to_string())),
+            self.io
+                .run(move || userdata::save_user_autocorrect(&entries).map_err(|e| e.to_string())),
             Message::WordsSaved,
         )
     }
 
     fn refresh_im_task(&self) -> Task<Message> {
-        Task::perform(system::background(|| Ok(platform::input_method_status())), Message::ImStatusLoaded)
+        Task::perform(
+            system::background(|| Ok(platform::input_method_status())),
+            Message::ImStatusLoaded,
+        )
     }
 
     fn refresh_im(&mut self) -> Task<Message> {
@@ -565,7 +620,11 @@ impl App {
     fn finish_welcome(&mut self) -> Task<Message> {
         let from_help = self.welcome.is_some_and(|w| w.from_help);
         self.welcome = None;
-        self.page = if from_help { Page::Help } else { Page::Practice };
+        self.page = if from_help {
+            Page::Help
+        } else {
+            Page::Practice
+        };
         if self.config.ui.setup_done {
             return Task::none();
         }
@@ -594,6 +653,20 @@ impl App {
                     self.typing_restored = false;
                     self.typing_changed();
                 }
+                let save = self.save();
+                if matches!(flag, Flag::AutoUpdate) {
+                    // The scheduled updater (Windows task / Linux timer) reads
+                    // a machine-wide switch; keep it in step.
+                    let policy = Task::perform(
+                        system::background(move || updater::set_policy(on)),
+                        Message::Opened,
+                    );
+                    return Task::batch([save, policy]);
+                }
+                save
+            }
+            Message::SetShortcut(spec) => {
+                self.config.ui.toggle_shortcut = spec;
                 self.save()
             }
             Message::SetLayout(id) => {
@@ -675,7 +748,10 @@ impl App {
                     return Task::none();
                 };
                 let entry = self.words.entries.remove(index);
-                self.words.notice = Some(Notice::new(NoticeKind::Ok, Text::with(s::WORDS_REMOVED, entry.0.clone())));
+                self.words.notice = Some(Notice::new(
+                    NoticeKind::Ok,
+                    Text::with(s::WORDS_REMOVED, entry.0.clone()),
+                ));
                 self.words.undo = Some((index, entry));
                 self.typing_changed();
                 self.save_words()
@@ -716,7 +792,8 @@ impl App {
                 match result {
                     Ok(()) => {
                         self.words.choices = ChoiceMemory::default();
-                        self.words.forget_notice = Some(Notice::new(NoticeKind::Ok, Text::of(s::FORGET_DONE)));
+                        self.words.forget_notice =
+                            Some(Notice::new(NoticeKind::Ok, Text::of(s::FORGET_DONE)));
                         self.typing_changed();
                     }
                     Err(e) => {
@@ -728,7 +805,10 @@ impl App {
             }
 
             Message::CheckUpdates => {
-                if matches!(self.update, UpdateState::Checking | UpdateState::Installing { .. }) {
+                if matches!(
+                    self.update,
+                    UpdateState::Checking | UpdateState::Installing { .. }
+                ) {
                     return Task::none();
                 }
                 self.update = UpdateState::Checking;
@@ -743,7 +823,10 @@ impl App {
                         UpdateState::CheckFailed(e)
                     }
                 };
-                if matches!(self.update, UpdateState::UpToDate | UpdateState::Available(_)) {
+                if matches!(
+                    self.update,
+                    UpdateState::UpToDate | UpdateState::Available(_)
+                ) {
                     self.config.updates.last_check = unix_now();
                     return self.save();
                 }
@@ -751,10 +834,15 @@ impl App {
             }
             Message::InstallUpdate => {
                 let release = match &self.update {
-                    UpdateState::Available(r) | UpdateState::InstallFailed { release: r, .. } => r.clone(),
+                    UpdateState::Available(r) | UpdateState::InstallFailed { release: r, .. } => {
+                        r.clone()
+                    }
                     _ => return Task::none(),
                 };
-                self.update = UpdateState::Installing { release: release.clone(), progress: 0.0 };
+                self.update = UpdateState::Installing {
+                    release: release.clone(),
+                    progress: 0.0,
+                };
                 Task::run(install_update(release), Message::Install)
             }
             Message::Install(InstallEvent::Progress(p)) => {
@@ -785,7 +873,10 @@ impl App {
                     }
                 }
             }
-            Message::OpenUrl(url) => Task::perform(system::background(move || system::open(&url)), Message::Opened),
+            Message::OpenUrl(url) => Task::perform(
+                system::background(move || system::open(&url)),
+                Message::Opened,
+            ),
 
             Message::ImRefresh => self.refresh_im(),
             Message::ImStatusLoaded(result) => {
@@ -802,7 +893,10 @@ impl App {
                 }
                 self.im.enabling = true;
                 self.im.notice = None;
-                Task::perform(system::background(platform::enable_input_method), Message::ImEnabled)
+                Task::perform(
+                    system::background(platform::enable_input_method),
+                    Message::ImEnabled,
+                )
             }
             Message::ImEnabled(result) => {
                 self.im.enabling = false;
@@ -815,9 +909,10 @@ impl App {
                 });
                 self.refresh_im()
             }
-            Message::ImOpenSettings => {
-                Task::perform(system::background(platform::open_system_keyboard_settings), Message::ImSettingsOpened)
-            }
+            Message::ImOpenSettings => Task::perform(
+                system::background(platform::open_system_keyboard_settings),
+                Message::ImSettingsOpened,
+            ),
             Message::ImSettingsOpened(result) => {
                 if let Err(e) = result {
                     log::warn!("could not open the keyboard settings: {e}");
@@ -829,14 +924,25 @@ impl App {
             Message::PrintCheatSheet => {
                 let (bn, en) = platform::how_to_switch();
                 let lang = self.config.ui.language;
-                let page = cheatsheet::html(lang, &self.cheat, if lang == UiLanguage::Bangla { bn } else { en });
-                Task::perform(system::background(move || print_cheat_sheet(&page)), Message::CheatSheetOpened)
+                let page = cheatsheet::html(
+                    lang,
+                    &self.cheat,
+                    if lang == UiLanguage::Bangla { bn } else { en },
+                );
+                Task::perform(
+                    system::background(move || print_cheat_sheet(&page)),
+                    Message::CheatSheetOpened,
+                )
             }
             Message::CheatSheetOpened(result) => {
                 self.help_notice = Some(match result {
                     Ok(()) => Notice::new(
                         NoticeKind::Ok,
-                        Text::of(if cfg!(target_os = "macos") { s::HELP_PRINT_OPENED_MAC } else { s::HELP_PRINT_OPENED }),
+                        Text::of(if cfg!(target_os = "macos") {
+                            s::HELP_PRINT_OPENED_MAC
+                        } else {
+                            s::HELP_PRINT_OPENED
+                        }),
                     ),
                     Err(e) => Notice::error(s::HELP_PRINT_FAILED, e),
                 });
@@ -850,9 +956,10 @@ impl App {
                 }),
                 Message::Opened,
             ),
-            Message::OpenWebsite => {
-                Task::perform(system::background(|| system::open(avro_shared::HOMEPAGE)), Message::Opened)
-            }
+            Message::OpenWebsite => Task::perform(
+                system::background(|| system::open(avro_shared::HOMEPAGE)),
+                Message::Opened,
+            ),
             Message::Opened(result) => {
                 if let Err(e) = result {
                     log::warn!("could not open: {e}");
@@ -861,7 +968,10 @@ impl App {
                 Task::none()
             }
             Message::ShowWelcome => {
-                self.welcome = Some(Welcome { step: 0, from_help: true });
+                self.welcome = Some(Welcome {
+                    step: 0,
+                    from_help: true,
+                });
                 Task::none()
             }
 
@@ -872,7 +982,9 @@ impl App {
                 Task::none()
             }
             Message::WelcomeNext => {
-                let Some(w) = &mut self.welcome else { return Task::none() };
+                let Some(w) = &mut self.welcome else {
+                    return Task::none();
+                };
                 w.step = (w.step + 1).min(Welcome::STEPS - 1);
                 if w.step == 3 {
                     return self.refresh_im();
@@ -930,7 +1042,11 @@ impl App {
             Some(w) => welcome::view(self, *w, ui),
             None => self.main_view(ui),
         };
-        container(content).width(Length::Fill).height(Length::Fill).style(style::page(ui.c)).into()
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(style::page(ui.c))
+            .into()
     }
 
     fn main_view(&self, ui: Ui) -> Element<'_, Message> {
@@ -949,7 +1065,9 @@ impl App {
         body = body.push(page);
         let content = widgets::scroll(
             ui,
-            container(container(body).max_width(ui.content_max_width())).padding(ui.gap(32.0)).width(Length::Fill),
+            container(container(body).max_width(ui.content_max_width()))
+                .padding(ui.gap(32.0))
+                .width(Length::Fill),
         );
         row![self.sidebar(ui), content].into()
     }
@@ -962,13 +1080,20 @@ impl App {
     }
 
     fn sidebar(&self, ui: Ui) -> Element<'_, Message> {
-        let header = row![self.logo(ui.gap(52.0)), widgets::bold(ui.t(s::APP_NAME), ui.body()).color(ui.c.on_sidebar)]
-            .spacing(ui.gap(12.0))
-            .align_y(Alignment::Center);
+        let header = row![
+            self.logo(ui.gap(52.0)),
+            widgets::bold(ui.t(s::APP_NAME), ui.body()).color(ui.c.on_sidebar)
+        ]
+        .spacing(ui.gap(12.0))
+        .align_y(Alignment::Center);
         let mut nav = column![].spacing(ui.gap(8.0));
         for page in Page::ALL {
             let selected = page == self.page;
-            let fg = if selected { ui.c.on_sidebar_selected } else { ui.c.on_sidebar };
+            let fg = if selected {
+                ui.c.on_sidebar_selected
+            } else {
+                ui.c.on_sidebar
+            };
             // A bar in front of the selected entry: the state is shown by
             // shape and weight too, not by colour alone.
             let marker = container(space())
@@ -976,16 +1101,23 @@ impl App {
                 .height(ui.body() * 1.4)
                 .style(move |_: &iced::Theme| container::Style {
                     background: selected.then(|| fg.into()),
-                    border: iced::Border { radius: 3.0.into(), ..Default::default() },
+                    border: iced::Border {
+                        radius: 3.0.into(),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 });
             let label = widgets::bold(ui.t(page.title()), ui.body() * 1.05).color(fg);
             nav = nav.push(
-                button(row![marker, label].spacing(ui.gap(12.0)).align_y(Alignment::Center))
-                    .width(Length::Fill)
-                    .padding(Padding::from([ui.gap(12.0), ui.gap(14.0)]))
-                    .style(style::nav_button(ui.c, selected))
-                    .on_press(Message::Nav(page)),
+                button(
+                    row![marker, label]
+                        .spacing(ui.gap(12.0))
+                        .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding(Padding::from([ui.gap(12.0), ui.gap(14.0)]))
+                .style(style::nav_button(ui.c, selected))
+                .on_press(Message::Nav(page)),
             );
         }
         let other_language = match self.config.ui.language {
@@ -1001,8 +1133,11 @@ impl App {
         .padding(ui.button_padding())
         .style(style::secondary_button(ui.c))
         .on_press(Message::SetLanguage(other_language));
-        let version = widgets::txt(format!("{} {}", avro_shared::APP_NAME, avro_shared::VERSION), ui.small())
-            .color(ui.c.on_sidebar);
+        let version = widgets::txt(
+            format!("{} {}", avro_shared::APP_NAME, avro_shared::VERSION),
+            ui.small(),
+        )
+        .color(ui.c.on_sidebar);
         let col = column![header, nav, space().height(Length::Fill), language, version]
             .spacing(ui.gap(20.0))
             .padding(ui.gap(18.0))
@@ -1024,7 +1159,13 @@ fn preview_candidates(typing: &EngineSettings) -> Vec<String> {
     let mut engine = Engine::new(settings);
     for c in "ami".chars() {
         if let Some((code, shift)) = key_for_us_char(c) {
-            engine.process_key(&KeyInput::new(code, Modifiers { shift, ..Default::default() }));
+            engine.process_key(&KeyInput::new(
+                code,
+                Modifiers {
+                    shift,
+                    ..Default::default()
+                },
+            ));
         }
     }
     let mut items: Vec<String> = engine.candidates().to_vec();
@@ -1037,12 +1178,7 @@ fn preview_candidates(typing: &EngineSettings) -> Vec<String> {
 
 /// Empty the remembered-choices file.
 fn clear_remembered_choices() -> Result<(), String> {
-    let path = paths::choices_file().ok_or("no data directory")?;
-    if !path.exists() {
-        return Ok(());
-    }
-    avro_shared::config::write_atomic(&path, ChoiceMemory::default().serialize().as_bytes())
-        .map_err(|e| format!("{}: {e}", path.display()))
+    avro_shared::userdata::clear_choices().map_err(|e| e.to_string())
 }
 
 fn print_cheat_sheet(html: &str) -> Result<(), String> {
@@ -1055,30 +1191,39 @@ fn print_cheat_sheet(html: &str) -> Result<(), String> {
 /// progress (throttled to whole percents) and the result.
 fn install_update(release: Release) -> impl iced::futures::Stream<Item = InstallEvent> {
     let (tx, rx) = iced::futures::channel::mpsc::unbounded();
-    let spawned = std::thread::Builder::new().name("avro-update-install".into()).spawn({
-        let tx = tx.clone();
-        move || {
-            let last = std::cell::Cell::new(-1i32);
-            let progress = |p: f32| {
-                let percent = (p.clamp(0.0, 1.0) * 100.0) as i32;
-                if percent != last.get() {
-                    last.set(percent);
-                    let _ = tx.unbounded_send(InstallEvent::Progress(p));
-                }
-            };
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| updater::install(&release, &progress)))
+    let spawned = std::thread::Builder::new()
+        .name("avro-update-install".into())
+        .spawn({
+            let tx = tx.clone();
+            move || {
+                let last = std::cell::Cell::new(-1i32);
+                let progress = |p: f32| {
+                    let percent = (p.clamp(0.0, 1.0) * 100.0) as i32;
+                    if percent != last.get() {
+                        last.set(percent);
+                        let _ = tx.unbounded_send(InstallEvent::Progress(p));
+                    }
+                };
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    updater::install(&release, &progress)
+                }))
                 .unwrap_or_else(|_| Err("internal error (the installer crashed)".into()));
-            let _ = tx.unbounded_send(InstallEvent::Finished(result));
-        }
-    });
+                let _ = tx.unbounded_send(InstallEvent::Finished(result));
+            }
+        });
     if let Err(e) = spawned {
-        let _ = tx.unbounded_send(InstallEvent::Finished(Err(format!("could not start the installer: {e}"))));
+        let _ = tx.unbounded_send(InstallEvent::Finished(Err(format!(
+            "could not start the installer: {e}"
+        ))));
     }
     rx
 }
 
 fn unix_now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -1088,8 +1233,17 @@ mod tests {
     #[test]
     fn practice_converts_word_by_word_like_the_engine() {
         let mut p = Practice::new();
-        p.set_engine(&EngineSettings::default(), Arc::new(AutoCorrect::builtin()), ChoiceMemory::default());
-        for sentence in ["ami tOmake bhalObasi", "kemon achen?", "  bangladesh  amar desh. ", "dhaka"] {
+        p.set_engine(
+            &EngineSettings::default(),
+            Arc::new(AutoCorrect::builtin()),
+            ChoiceMemory::default(),
+        );
+        for sentence in [
+            "ami tOmake bhalObasi",
+            "kemon achen?",
+            "  bangladesh  amar desh. ",
+            "dhaka",
+        ] {
             p.set_input(sentence.to_string());
             let mut whole = Engine::default();
             assert_eq!(p.output, whole.type_text(sentence), "{sentence}");
@@ -1100,9 +1254,16 @@ mod tests {
 
     #[test]
     fn practice_ignores_bijoy_output() {
-        let settings = EngineSettings { output_bijoy: true, ..Default::default() };
+        let settings = EngineSettings {
+            output_bijoy: true,
+            ..Default::default()
+        };
         let mut p = Practice::new();
-        p.set_engine(&settings, Arc::new(AutoCorrect::builtin()), ChoiceMemory::default());
+        p.set_engine(
+            &settings,
+            Arc::new(AutoCorrect::builtin()),
+            ChoiceMemory::default(),
+        );
         p.set_input("ami".into());
         assert_eq!(p.output, "আমি");
     }
@@ -1110,7 +1271,13 @@ mod tests {
     #[test]
     fn flags_round_trip() {
         let mut c = Config::default();
-        for flag in [Flag::Suggestions, Flag::Bijoy, Flag::OldStyleTyping, Flag::HighContrast, Flag::AutoUpdate] {
+        for flag in [
+            Flag::Suggestions,
+            Flag::Bijoy,
+            Flag::OldStyleTyping,
+            Flag::HighContrast,
+            Flag::AutoUpdate,
+        ] {
             let before = flag.get(&c);
             flag.set(&mut c, !before);
             assert_eq!(flag.get(&c), !before);
@@ -1135,14 +1302,20 @@ mod tests {
         app.words.to = "x".into();
         let _ = app.add_word();
         assert!(app.words.entries.is_empty());
-        assert_eq!(app.words.notice.as_ref().map(|n| n.kind), Some(NoticeKind::Error));
+        assert_eq!(
+            app.words.notice.as_ref().map(|n| n.kind),
+            Some(NoticeKind::Error)
+        );
 
         // Capitals that mean nothing special are lowered ("B"), meaningful
         // ones are kept ("D" is ড), exactly like the engine's lookup.
         app.words.from = "BdD".into();
         app.words.to = "Bangladesh".into();
         let _ = app.add_word();
-        assert_eq!(app.words.entries, vec![("bdD".to_string(), "bangladesh".to_string())]);
+        assert_eq!(
+            app.words.entries,
+            vec![("bdD".to_string(), "bangladesh".to_string())]
+        );
         // The practice box uses the new word right away.
         app.practice.set_input("BdD".into());
         assert_eq!(app.practice.output, "বাংলাদেশ");
@@ -1150,7 +1323,10 @@ mod tests {
         app.words.from = "bdD".into();
         app.words.to = "Dhaka".into();
         let _ = app.add_word();
-        assert_eq!(app.words.entries, vec![("bdD".to_string(), "Dhaka".to_string())]);
+        assert_eq!(
+            app.words.entries,
+            vec![("bdD".to_string(), "Dhaka".to_string())]
+        );
     }
 
     #[test]

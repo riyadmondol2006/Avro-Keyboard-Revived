@@ -231,6 +231,20 @@ impl TextService_Impl {
                 }
             }
         };
+        let ud = self
+            .config
+            .borrow_mut()
+            .as_mut()
+            .map(|w| w.poll_user_data())
+            .unwrap_or_default();
+        if ud.words {
+            self.engine
+                .borrow_mut()
+                .set_autocorrect(userdata::autocorrect());
+        }
+        if ud.choices {
+            userdata::refresh_choices(self.engine.borrow_mut().memory_mut());
+        }
         if changed {
             if self.engine.borrow().is_composing() {
                 self.finish_composition();

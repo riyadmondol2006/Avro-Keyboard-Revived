@@ -20,7 +20,10 @@ pub fn bangla_preview(replacement: &str, opts: ParserOptions) -> String {
 /// Bangla form)?
 pub fn matches(search: &str, from: &str, to: &str, bangla: &str) -> bool {
     let q = search.trim().to_lowercase();
-    q.is_empty() || from.to_lowercase().contains(&q) || to.to_lowercase().contains(&q) || bangla.contains(search.trim())
+    q.is_empty()
+        || from.to_lowercase().contains(&q)
+        || to.to_lowercase().contains(&q)
+        || bangla.contains(search.trim())
 }
 
 pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
@@ -58,17 +61,26 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
-    add = add.push(w::primary(ui, ui.t(s::WORDS_ADD), words.loaded.then_some(Message::WordAdd)));
+    add = add.push(w::primary(
+        ui,
+        ui.t(s::WORDS_ADD),
+        words.loaded.then_some(Message::WordAdd),
+    ));
     if let Some(n) = &words.notice {
         add = add.push(n.view(ui));
         if words.undo.is_some() {
-            add = add.push(w::secondary(ui, ui.t(s::WORDS_UNDO), Some(Message::WordUndo)));
+            add = add.push(w::secondary(
+                ui,
+                ui.t(s::WORDS_UNDO),
+                Some(Message::WordUndo),
+            ));
         }
     }
 
     // --- the list
     let count = ui.num(words.entries.len());
-    let mut list = column![w::h2(ui, ui.fill(s::WORDS_LIST_HEADING, &[&count]))].spacing(ui.gap(14.0));
+    let mut list =
+        column![w::h2(ui, ui.fill(s::WORDS_LIST_HEADING, &[&count]))].spacing(ui.gap(14.0));
     if !words.entries.is_empty() {
         list = list.push(
             text_input(ui.t(s::WORDS_SEARCH), &words.search)

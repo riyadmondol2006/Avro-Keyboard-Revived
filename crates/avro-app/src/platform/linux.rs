@@ -38,7 +38,10 @@ pub fn input_method_status() -> ImStatus {
 
 pub fn enable_input_method() -> Result<(String, String), String> {
     if !COMPONENT_FILES.iter().any(|p| Path::new(p).exists()) {
-        return Err(format!("the IBus component file {} is missing", COMPONENT_FILES[0]));
+        return Err(format!(
+            "the IBus component file {} is missing",
+            COMPONENT_FILES[0]
+        ));
     }
     // Make sure IBus itself knows the engine (only needed right after
     // installing; restarting IBus is visible to the user, so skip it when
@@ -59,9 +62,20 @@ pub fn enable_input_method() -> Result<(String, String), String> {
         let current = run("gsettings", &["get", GNOME_SCHEMA, "sources"])?;
         let mut sources = parse_gnome_sources(&current)
             .ok_or_else(|| format!("could not understand the GNOME input sources: {current}"))?;
-        if !sources.iter().any(|(kind, id)| kind == "ibus" && id == ENGINE) {
+        if !sources
+            .iter()
+            .any(|(kind, id)| kind == "ibus" && id == ENGINE)
+        {
             sources.push(("ibus".into(), ENGINE.into()));
-            run("gsettings", &["set", GNOME_SCHEMA, "sources", &format_gnome_sources(&sources)])?;
+            run(
+                "gsettings",
+                &[
+                    "set",
+                    GNOME_SCHEMA,
+                    "sources",
+                    &format_gnome_sources(&sources),
+                ],
+            )?;
         }
     } else {
         let current = run("gsettings", &["get", IBUS_SCHEMA, "preload-engines"])?;
@@ -69,7 +83,15 @@ pub fn enable_input_method() -> Result<(String, String), String> {
             .ok_or_else(|| format!("could not understand the IBus engine list: {current}"))?;
         if !engines.iter().any(|e| e == ENGINE) {
             engines.push(ENGINE.into());
-            run("gsettings", &["set", IBUS_SCHEMA, "preload-engines", &format_string_list(&engines)])?;
+            run(
+                "gsettings",
+                &[
+                    "set",
+                    IBUS_SCHEMA,
+                    "preload-engines",
+                    &format_string_list(&engines),
+                ],
+            )?;
         }
     }
 
@@ -146,18 +168,24 @@ fn is_kde() -> bool {
 /// `XDG_CURRENT_DESKTOP` is a colon separated list, e.g. `ubuntu:GNOME`,
 /// `GNOME-Classic:GNOME`, `KDE`, `X-Cinnamon`.
 fn is_gnome_desktop(xdg_current_desktop: &str) -> bool {
-    xdg_current_desktop.split(':').any(|d| d.trim().eq_ignore_ascii_case("GNOME"))
+    xdg_current_desktop
+        .split(':')
+        .any(|d| d.trim().eq_ignore_ascii_case("GNOME"))
 }
 
 /// Is our engine in the user's list of input sources?
 fn engine_in_input_sources(gnome: bool) -> Result<bool, String> {
     if gnome {
         let out = run("gsettings", &["get", GNOME_SCHEMA, "sources"])?;
-        let sources = parse_gnome_sources(&out).ok_or_else(|| format!("unexpected gsettings output: {out}"))?;
-        Ok(sources.iter().any(|(kind, id)| kind == "ibus" && id == ENGINE))
+        let sources = parse_gnome_sources(&out)
+            .ok_or_else(|| format!("unexpected gsettings output: {out}"))?;
+        Ok(sources
+            .iter()
+            .any(|(kind, id)| kind == "ibus" && id == ENGINE))
     } else {
         let out = run("gsettings", &["get", IBUS_SCHEMA, "preload-engines"])?;
-        let engines = parse_string_list(&out).ok_or_else(|| format!("unexpected gsettings output: {out}"))?;
+        let engines =
+            parse_string_list(&out).ok_or_else(|| format!("unexpected gsettings output: {out}"))?;
         Ok(engines.iter().any(|e| e == ENGINE))
     }
 }
@@ -186,7 +214,10 @@ fn run(program: &str, args: &[&str]) -> Result<String, String> {
 fn list_engine_contains(output: &str, engine: &str) -> bool {
     output.lines().any(|line| {
         let line = line.trim();
-        line == engine || line.strip_prefix(engine).is_some_and(|rest| rest.starts_with(" - "))
+        line == engine
+            || line
+                .strip_prefix(engine)
+                .is_some_and(|rest| rest.starts_with(" - "))
     })
 }
 
@@ -197,7 +228,12 @@ fn parse_gnome_sources(text: &str) -> Option<Vec<(String, String)>> {
     if strings.len() % 2 != 0 {
         return None;
     }
-    Some(strings.chunks(2).map(|p| (p[0].clone(), p[1].clone())).collect())
+    Some(
+        strings
+            .chunks(2)
+            .map(|p| (p[0].clone(), p[1].clone()))
+            .collect(),
+    )
 }
 
 /// Parse the GVariant text of an `as` value, e.g. `['xkb:us::eng']` or `@as []`.
@@ -251,7 +287,10 @@ fn quote(s: &str) -> String {
 }
 
 fn format_gnome_sources(sources: &[(String, String)]) -> String {
-    let items: Vec<String> = sources.iter().map(|(k, v)| format!("({}, {})", quote(k), quote(v))).collect();
+    let items: Vec<String> = sources
+        .iter()
+        .map(|(k, v)| format!("({}, {})", quote(k), quote(v)))
+        .collect();
     format!("[{}]", items.join(", "))
 }
 
@@ -277,12 +316,21 @@ mod tests {
     #[test]
     fn parses_gnome_sources() {
         assert_eq!(parse_gnome_sources("@a(ss) []\n"), Some(vec![]));
-        assert_eq!(parse_gnome_sources("[('xkb', 'us')]\n"), Some(vec![("xkb".into(), "us".into())]));
+        assert_eq!(
+            parse_gnome_sources("[('xkb', 'us')]\n"),
+            Some(vec![("xkb".into(), "us".into())])
+        );
         assert_eq!(
             parse_gnome_sources("[('xkb', 'us'), ('ibus', 'avro-keyboard-revived')]"),
-            Some(vec![("xkb".into(), "us".into()), ("ibus".into(), "avro-keyboard-revived".into())])
+            Some(vec![
+                ("xkb".into(), "us".into()),
+                ("ibus".into(), "avro-keyboard-revived".into())
+            ])
         );
-        assert_eq!(parse_gnome_sources("[('xkb', 'us+alt-intl')]"), Some(vec![("xkb".into(), "us+alt-intl".into())]));
+        assert_eq!(
+            parse_gnome_sources("[('xkb', 'us+alt-intl')]"),
+            Some(vec![("xkb".into(), "us+alt-intl".into())])
+        );
         assert_eq!(parse_gnome_sources("No such schema"), None);
         assert_eq!(parse_gnome_sources("[('xkb')]"), None);
     }
@@ -301,7 +349,10 @@ mod tests {
 
     #[test]
     fn formats_round_trip() {
-        let sources = vec![("xkb".to_string(), "us".to_string()), ("ibus".to_string(), ENGINE.to_string())];
+        let sources = vec![
+            ("xkb".to_string(), "us".to_string()),
+            ("ibus".to_string(), ENGINE.to_string()),
+        ];
         let text = format_gnome_sources(&sources);
         assert_eq!(text, "[('xkb', 'us'), ('ibus', 'avro-keyboard-revived')]");
         assert_eq!(parse_gnome_sources(&text), Some(sources));

@@ -64,7 +64,9 @@ pub fn cut_text(input: &str) -> (String, String, String) {
 #[derive(Debug, Clone, Default)]
 pub struct ChoiceMemory {
     map: HashMap<String, String>,
-    dirty: bool,
+    /// Words changed since the last save (only these are written back, so a
+    /// list cleared by the settings app is not brought back).
+    dirty: std::collections::BTreeSet<String>,
 }
 
 impl ChoiceMemory {
@@ -81,7 +83,10 @@ impl ChoiceMemory {
                 map.insert(k.to_string(), v.trim().to_string());
             }
         }
-        Self { map, dirty: false }
+        Self {
+            map,
+            dirty: Default::default(),
+        }
     }
 
     pub fn serialize(&self) -> String {
@@ -109,7 +114,7 @@ impl ChoiceMemory {
         }
         if self.map.get(english).map(String::as_str) != Some(bangla) {
             self.map.insert(english.to_string(), bangla.to_string());
-            self.dirty = true;
+            self.dirty.insert(english.to_string());
         }
     }
 
@@ -120,7 +125,14 @@ impl ChoiceMemory {
 
     pub fn clear(&mut self) {
         self.map.clear();
-        self.dirty = true;
+        self.dirty.clear();
+    }
+
+    /// `(english, bangla)` pairs changed since the last save.
+    pub fn dirty_entries(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.dirty
+            .iter()
+            .filter_map(|k| self.map.get(k).map(|v| (k.as_str(), v.as_str())))
     }
 
     pub fn len(&self) -> usize {
@@ -133,11 +145,11 @@ impl ChoiceMemory {
 
     /// True when changed since the last [`ChoiceMemory::mark_saved`].
     pub fn is_dirty(&self) -> bool {
-        self.dirty
+        !self.dirty.is_empty()
     }
 
     pub fn mark_saved(&mut self) {
-        self.dirty = false;
+        self.dirty.clear();
     }
 }
 

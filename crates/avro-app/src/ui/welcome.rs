@@ -13,8 +13,15 @@ use super::{App, Message, WELCOME_SENTENCE, Welcome, help, look, practice, typin
 
 pub fn view(app: &App, welcome: Welcome, ui: Ui) -> Element<'_, Message> {
     let step = welcome.step.min(Welcome::STEPS - 1);
-    let step_text = ui.fill(s::WELCOME_STEP, &[&ui.num(step + 1), &ui.num(Welcome::STEPS)]);
-    let close_label = if welcome.from_help { s::WELCOME_CLOSE } else { s::WELCOME_SKIP };
+    let step_text = ui.fill(
+        s::WELCOME_STEP,
+        &[&ui.num(step + 1), &ui.num(Welcome::STEPS)],
+    );
+    let close_label = if welcome.from_help {
+        s::WELCOME_CLOSE
+    } else {
+        s::WELCOME_SKIP
+    };
 
     let header = row![
         app.logo(ui.gap(56.0)),
@@ -34,17 +41,34 @@ pub fn view(app: &App, welcome: Welcome, ui: Ui) -> Element<'_, Message> {
         .style(style::progress(ui.c));
 
     let (question, desc) = match step {
-        0 => (s::WELCOME_LANGUAGE_Q, ui.t(s::WELCOME_LANGUAGE_DESC).to_string()),
+        0 => (
+            s::WELCOME_LANGUAGE_Q,
+            ui.t(s::WELCOME_LANGUAGE_DESC).to_string(),
+        ),
         1 => (s::WELCOME_SIZE_Q, ui.t(s::WELCOME_SIZE_DESC).to_string()),
-        2 => (s::WELCOME_TYPING_Q, ui.t(s::WELCOME_TYPING_DESC).to_string()),
-        3 => (s::WELCOME_ENABLE_Q, ui.t(s::WELCOME_ENABLE_DESC).to_string()),
-        _ => (s::WELCOME_PRACTICE_Q, ui.fill(s::WELCOME_PRACTICE_DESC, &[WELCOME_SENTENCE])),
+        2 => (
+            s::WELCOME_TYPING_Q,
+            ui.t(s::WELCOME_TYPING_DESC).to_string(),
+        ),
+        3 => (
+            s::WELCOME_ENABLE_Q,
+            ui.t(s::WELCOME_ENABLE_DESC).to_string(),
+        ),
+        _ => (
+            s::WELCOME_PRACTICE_Q,
+            ui.fill(s::WELCOME_PRACTICE_DESC, &[WELCOME_SENTENCE]),
+        ),
     };
     let body: Element<'_, Message> = match step {
         0 => look::language_choices(app, ui),
         1 => look::text_size_choices(app, ui),
         2 => typing::layout_choices(app, ui),
-        3 => column![help::input_method(app, ui), w::card(ui, help::how_to_switch(ui))].spacing(ui.gap(20.0)).into(),
+        3 => column![
+            help::input_method(app, ui),
+            w::card(ui, help::how_to_switch(ui))
+        ]
+        .spacing(ui.gap(20.0))
+        .into(),
         // The note about updates comes first so it is seen before "Finish".
         _ => column![
             w::secondary(ui, ui.t(s::WELCOME_FILL_IN), Some(Message::WelcomeFill)),
@@ -55,7 +79,12 @@ pub fn view(app: &App, welcome: Welcome, ui: Ui) -> Element<'_, Message> {
     };
     let mut page = column![w::h1(ui, ui.t(question)), w::muted(ui, desc)].spacing(ui.gap(18.0));
     if step + 1 == Welcome::STEPS {
-        page = page.push(w::notice(ui, NoticeKind::Info, ui.t(s::WELCOME_UPDATES_NOTE), None));
+        page = page.push(w::notice(
+            ui,
+            NoticeKind::Info,
+            ui.t(s::WELCOME_UPDATES_NOTE),
+            None,
+        ));
     }
     if let Some(e) = &app.save_error {
         page = page.push(super::Notice::error(s::SAVE_FAILED, e.clone()).view(ui));
@@ -81,9 +110,13 @@ pub fn view(app: &App, welcome: Welcome, ui: Ui) -> Element<'_, Message> {
     let footer = row![back, space().width(Length::Fill), next].align_y(Alignment::Center);
 
     column![
-        container(column![header, progress].spacing(ui.gap(14.0))).padding([ui.gap(20.0), ui.gap(32.0)]),
+        container(column![header, progress].spacing(ui.gap(14.0)))
+            .padding([ui.gap(20.0), ui.gap(32.0)]),
         content,
-        container(footer).padding([ui.gap(16.0), ui.gap(32.0)]).style(style::card(ui.c)).width(Length::Fill),
+        container(footer)
+            .padding([ui.gap(16.0), ui.gap(32.0)])
+            .style(style::card(ui.c))
+            .width(Length::Fill),
     ]
     .into()
 }

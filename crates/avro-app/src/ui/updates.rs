@@ -17,7 +17,12 @@ pub fn short_notes(notes: &str, max_lines: usize) -> String {
         .map(|l| l.trim().trim_start_matches('#').trim())
         .filter(|l| !l.is_empty())
         .collect();
-    let mut out = lines.iter().take(max_lines).copied().collect::<Vec<_>>().join("\n");
+    let mut out = lines
+        .iter()
+        .take(max_lines)
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n");
     if lines.len() > max_lines {
         out.push_str("\n…");
     }
@@ -30,28 +35,59 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
     let mut col = column![
         w::h1(ui, ui.t(s::NAV_UPDATES)),
         w::body(ui, ui.fill(s::UPDATES_VERSION, &[&version])),
-        w::toggle(ui, title, desc, app.config.updates.automatic, Message::Toggle(Flag::AutoUpdate)),
+        w::toggle(
+            ui,
+            title,
+            desc,
+            app.config.updates.automatic,
+            Message::Toggle(Flag::AutoUpdate)
+        ),
     ]
     .spacing(ui.gap(18.0));
 
-    let busy = matches!(app.update, UpdateState::Checking | UpdateState::Installing { .. });
-    let mut check = column![w::primary(ui, ui.t(s::UPDATES_CHECK), (!busy).then_some(Message::CheckUpdates))]
-        .spacing(ui.gap(14.0));
+    let busy = matches!(
+        app.update,
+        UpdateState::Checking | UpdateState::Installing { .. }
+    );
+    let mut check = column![w::primary(
+        ui,
+        ui.t(s::UPDATES_CHECK),
+        (!busy).then_some(Message::CheckUpdates)
+    )]
+    .spacing(ui.gap(14.0));
     match &app.update {
         UpdateState::Idle => {}
         UpdateState::Checking => check = check.push(w::body(ui, ui.t(s::UPDATES_CHECKING))),
-        UpdateState::UpToDate => check = check.push(w::notice(ui, NoticeKind::Ok, ui.t(s::UPDATES_UP_TO_DATE), None)),
+        UpdateState::UpToDate => {
+            check = check.push(w::notice(
+                ui,
+                NoticeKind::Ok,
+                ui.t(s::UPDATES_UP_TO_DATE),
+                None,
+            ))
+        }
         UpdateState::CheckFailed(e) => {
-            check = check.push(w::notice(ui, NoticeKind::Error, ui.t(s::UPDATES_CHECK_FAILED), Some(e.clone())));
+            check = check.push(w::notice(
+                ui,
+                NoticeKind::Error,
+                ui.t(s::UPDATES_CHECK_FAILED),
+                Some(e.clone()),
+            ));
         }
         UpdateState::Available(release) => {
             check = check.push(release_info(ui, release));
-            check = check.push(w::primary(ui, ui.t(s::UPDATES_INSTALL), Some(Message::InstallUpdate)));
+            check = check.push(w::primary(
+                ui,
+                ui.t(s::UPDATES_INSTALL),
+                Some(Message::InstallUpdate),
+            ));
         }
         UpdateState::Installing { release, progress } => {
             let percent = ui.num((progress * 100.0).round() as u32);
             check = check.push(release_info(ui, release));
-            check = check.push(w::bold(ui.fill(s::UPDATES_DOWNLOADING, &[&percent]), ui.body()).color(ui.c.text));
+            check = check.push(
+                w::bold(ui.fill(s::UPDATES_DOWNLOADING, &[&percent]), ui.body()).color(ui.c.text),
+            );
             check = check.push(
                 progress_bar(0.0..=1.0, *progress)
                     .length(Length::Fill)
@@ -63,15 +99,34 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
             check = check.push(w::notice(ui, NoticeKind::Ok, ui.t(s::UPDATES_DONE), None));
         }
         UpdateState::Installed(Installed::InstallerStarted) => {
-            check = check.push(w::notice(ui, NoticeKind::Ok, ui.t(s::UPDATES_INSTALLER_STARTED), None));
+            check = check.push(w::notice(
+                ui,
+                NoticeKind::Ok,
+                ui.t(s::UPDATES_INSTALLER_STARTED),
+                None,
+            ));
         }
         UpdateState::Installed(Installed::NeedsUserAction(what)) => {
-            check = check.push(w::notice(ui, NoticeKind::Info, ui.fill(s::UPDATES_NEEDS_USER, &[what]), None));
+            check = check.push(w::notice(
+                ui,
+                NoticeKind::Info,
+                ui.fill(s::UPDATES_NEEDS_USER, &[what]),
+                None,
+            ));
         }
         UpdateState::InstallFailed { release, error } => {
             check = check.push(release_info(ui, release));
-            check = check.push(w::notice(ui, NoticeKind::Error, ui.t(s::UPDATES_INSTALL_FAILED), Some(error.clone())));
-            check = check.push(w::primary(ui, ui.t(s::UPDATES_INSTALL), Some(Message::InstallUpdate)));
+            check = check.push(w::notice(
+                ui,
+                NoticeKind::Error,
+                ui.t(s::UPDATES_INSTALL_FAILED),
+                Some(error.clone()),
+            ));
+            check = check.push(w::primary(
+                ui,
+                ui.t(s::UPDATES_INSTALL),
+                Some(Message::InstallUpdate),
+            ));
         }
     }
     col = col.push(w::card(ui, check));
@@ -80,15 +135,21 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
 
 fn release_info<'a>(ui: Ui, release: &Release) -> Element<'a, Message> {
     let version = ui.num(&release.version);
-    let mut col = column![w::bold(ui.fill(s::UPDATES_AVAILABLE, &[&version]), ui.body() * 1.1).color(ui.c.text)]
-        .spacing(ui.gap(8.0));
+    let mut col = column![
+        w::bold(ui.fill(s::UPDATES_AVAILABLE, &[&version]), ui.body() * 1.1).color(ui.c.text)
+    ]
+    .spacing(ui.gap(8.0));
     let notes = short_notes(&release.notes, 12);
     if !notes.is_empty() {
         col = col.push(w::bold(ui.t(s::UPDATES_WHATS_NEW), ui.body()).color(ui.c.text));
         col = col.push(w::muted(ui, notes));
     }
     if !release.page_url.is_empty() {
-        col = col.push(w::link(ui, ui.t(s::UPDATES_RELEASE_PAGE), Message::OpenUrl(release.page_url.clone())));
+        col = col.push(w::link(
+            ui,
+            ui.t(s::UPDATES_RELEASE_PAGE),
+            Message::OpenUrl(release.page_url.clone()),
+        ));
     }
     col.into()
 }
@@ -99,7 +160,10 @@ mod tests {
 
     #[test]
     fn notes_are_shortened() {
-        assert_eq!(short_notes("## What's new\n\n- one\n- two\n", 5), "What's new\n- one\n- two");
+        assert_eq!(
+            short_notes("## What's new\n\n- one\n- two\n", 5),
+            "What's new\n- one\n- two"
+        );
         assert_eq!(short_notes("a\nb\nc", 2), "a\nb\n…");
         assert_eq!(short_notes("", 3), "");
     }

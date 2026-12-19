@@ -23,8 +23,31 @@ pub struct Group {
     pub entries: Vec<Entry>,
 }
 
-const VOWELS: &[&[&str]] = &[&["o"], &["a"], &["i"], &["I"], &["u"], &["U"], &["e"], &["OI"], &["O"], &["OU"], &["rri"]];
-const KARS: &[&[&str]] = &[&["ka"], &["ki"], &["kI"], &["ku"], &["kU"], &["ke"], &["kOI"], &["kO"], &["kOU"], &["krri"]];
+const VOWELS: &[&[&str]] = &[
+    &["o"],
+    &["a"],
+    &["i"],
+    &["I"],
+    &["u"],
+    &["U"],
+    &["e"],
+    &["OI"],
+    &["O"],
+    &["OU"],
+    &["rri"],
+];
+const KARS: &[&[&str]] = &[
+    &["ka"],
+    &["ki"],
+    &["kI"],
+    &["ku"],
+    &["kU"],
+    &["ke"],
+    &["kOI"],
+    &["kO"],
+    &["kOU"],
+    &["krri"],
+];
 const CONSONANTS: &[&[&str]] = &[
     &["k"],
     &["kh"],
@@ -99,9 +122,16 @@ const BACKTICK: &[&[&str]] = &[&["kSh"], &["k`Sh"], &["kk"], &["k`k"], &["kh"], 
 fn group(title: T, note: Option<T>, items: &[&[&'static str]], opts: ParserOptions) -> Group {
     let entries = items
         .iter()
-        .map(|alts| Entry { typed: alts.to_vec(), bangla: phonetic::convert(alts[0], None, opts) })
+        .map(|alts| Entry {
+            typed: alts.to_vec(),
+            bangla: phonetic::convert(alts[0], None, opts),
+        })
         .collect();
-    Group { title, note, entries }
+    Group {
+        title,
+        note,
+        entries,
+    }
 }
 
 /// The whole cheat sheet for the given typing options.
@@ -111,8 +141,18 @@ pub fn groups(opts: ParserOptions) -> Vec<Group> {
         group(s::CHEAT_KARS, Some(s::CHEAT_KARS_NOTE), KARS, opts),
         group(s::CHEAT_CONSONANTS, None, CONSONANTS, opts),
         group(s::CHEAT_SPECIAL, None, SPECIAL, opts),
-        group(s::CHEAT_CONJUNCTS, Some(s::CHEAT_CONJUNCTS_NOTE), CONJUNCTS, opts),
-        group(s::CHEAT_BACKTICK, Some(s::CHEAT_BACKTICK_NOTE), BACKTICK, opts),
+        group(
+            s::CHEAT_CONJUNCTS,
+            Some(s::CHEAT_CONJUNCTS_NOTE),
+            CONJUNCTS,
+            opts,
+        ),
+        group(
+            s::CHEAT_BACKTICK,
+            Some(s::CHEAT_BACKTICK_NOTE),
+            BACKTICK,
+            opts,
+        ),
     ]
 }
 
@@ -220,7 +260,11 @@ mod tests {
     fn bangla_side_comes_from_the_converter() {
         let g = groups(ParserOptions::default());
         let find = |typed: &str| {
-            g.iter().flat_map(|g| &g.entries).find(|e| e.typed[0] == typed).map(|e| e.bangla.clone()).unwrap()
+            g.iter()
+                .flat_map(|g| &g.entries)
+                .find(|e| e.typed[0] == typed)
+                .map(|e| e.bangla.clone())
+                .unwrap()
         };
         assert_eq!(find("a"), "আ");
         assert_eq!(find("ki"), "কি");
@@ -240,7 +284,11 @@ mod tests {
             assert!(!e.bangla.is_empty() && e.bangla != e.typed[0], "{e:?}");
             // Alternatives really give the same letter.
             for alt in &e.typed {
-                assert_eq!(phonetic::convert(alt, None, ParserOptions::default()), e.bangla, "{alt}");
+                assert_eq!(
+                    phonetic::convert(alt, None, ParserOptions::default()),
+                    e.bangla,
+                    "{alt}"
+                );
             }
         }
     }

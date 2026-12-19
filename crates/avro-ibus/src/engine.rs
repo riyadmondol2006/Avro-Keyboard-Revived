@@ -59,6 +59,13 @@ impl Shared {
             self.engine.set_settings(cfg.typing);
             self.engine.set_autocorrect(userdata::autocorrect());
         }
+        let ud = self.watcher.poll_user_data();
+        if ud.words {
+            self.engine.set_autocorrect(userdata::autocorrect());
+        }
+        if ud.choices {
+            userdata::refresh_choices(self.engine.memory_mut());
+        }
     }
 
     fn save_choices(&mut self, force: bool) {

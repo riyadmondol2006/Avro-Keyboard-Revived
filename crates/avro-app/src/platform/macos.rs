@@ -29,9 +29,7 @@ pub fn enable_input_method() -> Result<(String, String), String> {
     parse_install(&out)?;
     let (bn, en) = how_to_switch();
     Ok((
-        format!(
-            "বাংলা লেখা চালু হয়েছে। {bn} প্রথমবার কাজ না করলে একবার লগ আউট করে আবার লগ ইন করুন।"
-        ),
+        format!("বাংলা লেখা চালু হয়েছে। {bn} প্রথমবার কাজ না করলে একবার লগ আউট করে আবার লগ ইন করুন।"),
         format!(
             "Bangla typing is turned on. {en} If it does not work the first time, log out and log in again once."
         ),
@@ -46,7 +44,11 @@ pub fn open_system_keyboard_settings() -> Result<(), String> {
         .stderr(Stdio::null())
         .status()
         .map_err(|e| format!("could not run open: {e}"))?;
-    if status.success() { Ok(()) } else { Err(format!("open failed ({status})")) }
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("open failed ({status})"))
+    }
 }
 
 pub fn how_to_switch() -> (&'static str, &'static str) {
@@ -74,7 +76,13 @@ fn helper_path(main_exe: &Path) -> Option<PathBuf> {
     if contents.file_name()? != "Contents" {
         return None;
     }
-    Some(contents.join("Resources").join(HELPER_BUNDLE).join("Contents/MacOS").join(HELPER_EXE))
+    Some(
+        contents
+            .join("Resources")
+            .join(HELPER_BUNDLE)
+            .join("Contents/MacOS")
+            .join(HELPER_EXE),
+    )
 }
 
 fn run(helper: &Path, arg: &str) -> Result<String, String> {
@@ -87,7 +95,12 @@ fn run(helper: &Path, arg: &str) -> Result<String, String> {
     if out.status.success() || !stdout.trim().is_empty() {
         Ok(stdout)
     } else {
-        Err(format!("{} {arg} failed ({}): {}", HELPER_EXE, out.status, String::from_utf8_lossy(&out.stderr).trim()))
+        Err(format!(
+            "{} {arg} failed ({}): {}",
+            HELPER_EXE,
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
     }
 }
 
@@ -114,7 +127,11 @@ fn parse_install(output: &str) -> Result<(), String> {
 }
 
 fn last_line(output: &str) -> &str {
-    output.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("")
+    output
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .unwrap_or("")
 }
 
 #[cfg(test)]
@@ -123,20 +140,27 @@ mod tests {
 
     #[test]
     fn finds_nested_helper() {
-        let exe = Path::new("/Applications/Avro Keyboard Revived.app/Contents/MacOS/AvroKeyboardRevived");
+        let exe =
+            Path::new("/Applications/Avro Keyboard Revived.app/Contents/MacOS/AvroKeyboardRevived");
         assert_eq!(
             helper_path(exe).unwrap(),
             Path::new(
                 "/Applications/Avro Keyboard Revived.app/Contents/Resources/AvroRevivedInput.app/Contents/MacOS/AvroRevivedInput"
             )
         );
-        assert_eq!(helper_path(Path::new("/usr/local/bin/avro-keyboard-revived")), None);
+        assert_eq!(
+            helper_path(Path::new("/usr/local/bin/avro-keyboard-revived")),
+            None
+        );
     }
 
     #[test]
     fn parses_status() {
         assert_eq!(parse_status("ready\n"), ImStatus::Ready);
-        assert_eq!(parse_status("log line\nneeds-enabling\n"), ImStatus::NeedsEnabling);
+        assert_eq!(
+            parse_status("log line\nneeds-enabling\n"),
+            ImStatus::NeedsEnabling
+        );
         assert_eq!(parse_status("not-installed"), ImStatus::NotInstalled);
         assert!(matches!(parse_status(""), ImStatus::Unknown(_)));
     }
@@ -144,7 +168,10 @@ mod tests {
     #[test]
     fn parses_install() {
         assert_eq!(parse_install("ok\n"), Ok(()));
-        assert_eq!(parse_install("error: permission denied\n"), Err("permission denied".into()));
+        assert_eq!(
+            parse_install("error: permission denied\n"),
+            Err("permission denied".into())
+        );
         assert!(parse_install("").is_err());
     }
 }

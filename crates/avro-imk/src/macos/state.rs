@@ -48,6 +48,13 @@ impl State {
     /// Reload the configuration if the settings app changed it. Any word
     /// being composed is flushed first and returned.
     pub fn reload_if_changed(&mut self) -> Option<String> {
+        let ud = self.watcher.poll_user_data();
+        if ud.words {
+            self.engine.set_autocorrect(userdata::autocorrect());
+        }
+        if ud.choices {
+            userdata::refresh_choices(self.engine.memory_mut());
+        }
         if !self.watcher.poll() {
             return None;
         }

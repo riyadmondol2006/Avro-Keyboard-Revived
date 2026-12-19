@@ -10,10 +10,19 @@ use super::widgets::{self as w, Ui};
 use super::{App, Message};
 
 /// Example sentences (spelled so that the plain conversion is correct Bangla).
-pub const EXAMPLES: [&str; 4] = ["ami tOmake bhalObasi", "kemon achen?", "amar sOnar bangla", "bangladesh"];
+pub const EXAMPLES: [&str; 4] = [
+    "ami tOmake bhalObasi",
+    "kemon achen?",
+    "amar sOnar bangla",
+    "bangladesh",
+];
 
 pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
-    let mut col = column![w::h1(ui, ui.t(s::NAV_PRACTICE)), w::muted(ui, ui.t(s::PRACTICE_INTRO))].spacing(ui.gap(18.0));
+    let mut col = column![
+        w::h1(ui, ui.t(s::NAV_PRACTICE)),
+        w::muted(ui, ui.t(s::PRACTICE_INTRO))
+    ]
+    .spacing(ui.gap(18.0));
     if let Some(note) = layout_note(app, ui) {
         col = col.push(note);
     }
@@ -28,10 +37,17 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
         )
     });
     col = col.push(
-        column![w::bold(ui.t(s::PRACTICE_EXAMPLES), ui.body()).color(ui.c.text), chips.wrap().vertical_spacing(ui.gap(12.0))]
-            .spacing(ui.gap(10.0)),
+        column![
+            w::bold(ui.t(s::PRACTICE_EXAMPLES), ui.body()).color(ui.c.text),
+            chips.wrap().vertical_spacing(ui.gap(12.0))
+        ]
+        .spacing(ui.gap(10.0)),
     );
-    col = col.push(w::link(ui, ui.t(s::PRACTICE_SEE_RULES), Message::Nav(super::Page::Help)));
+    col = col.push(w::link(
+        ui,
+        ui.t(s::PRACTICE_SEE_RULES),
+        Message::Nav(super::Page::Help),
+    ));
     col.into()
 }
 
@@ -39,12 +55,22 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
 fn layout_note<'a>(app: &'a App, ui: Ui) -> Option<Element<'a, Message>> {
     let typing = &app.config.typing;
     if typing.output_bijoy {
-        return Some(w::notice(ui, NoticeKind::Info, ui.t(s::PRACTICE_BIJOY_NOTE), None));
+        return Some(w::notice(
+            ui,
+            NoticeKind::Info,
+            ui.t(s::PRACTICE_BIJOY_NOTE),
+            None,
+        ));
     }
     if typing.layout != PHONETIC_LAYOUT_ID
         && let Some(layout) = app.layouts.iter().find(|l| l.id == typing.layout)
     {
-        return Some(w::notice(ui, NoticeKind::Info, ui.fill(s::PRACTICE_FIXED_NOTE, &[&layout.name]), None));
+        return Some(w::notice(
+            ui,
+            NoticeKind::Info,
+            ui.fill(s::PRACTICE_FIXED_NOTE, &[&layout.name]),
+            None,
+        ));
     }
     None
 }
@@ -75,20 +101,36 @@ pub fn practice_box(app: &App, ui: Ui) -> Element<'_, Message> {
         .style(style::output_box(ui.c));
     let has_output = !p.output.trim().is_empty();
     let buttons = row![
-        w::primary(ui, ui.t(s::PRACTICE_COPY), has_output.then_some(Message::PracticeCopy)),
-        w::secondary(ui, ui.t(s::PRACTICE_CLEAR), (!p.input.is_empty()).then_some(Message::PracticeClear)),
+        w::primary(
+            ui,
+            ui.t(s::PRACTICE_COPY),
+            has_output.then_some(Message::PracticeCopy)
+        ),
+        w::secondary(
+            ui,
+            ui.t(s::PRACTICE_CLEAR),
+            (!p.input.is_empty()).then_some(Message::PracticeClear)
+        ),
     ]
     .spacing(ui.gap(14.0))
     .wrap()
     .vertical_spacing(ui.gap(12.0));
     let mut col = column![
         input,
-        column![w::bold(ui.t(s::PRACTICE_OUTPUT_LABEL), ui.body()).color(ui.c.text), output].spacing(ui.gap(8.0)),
+        column![
+            w::bold(ui.t(s::PRACTICE_OUTPUT_LABEL), ui.body()).color(ui.c.text),
+            output
+        ]
+        .spacing(ui.gap(8.0)),
         buttons,
     ]
     .spacing(ui.gap(16.0));
     if p.copied {
-        let msg = if cfg!(target_os = "macos") { s::PRACTICE_COPIED_MAC } else { s::PRACTICE_COPIED };
+        let msg = if cfg!(target_os = "macos") {
+            s::PRACTICE_COPIED_MAC
+        } else {
+            s::PRACTICE_COPIED
+        };
         col = col.push(w::notice(ui, NoticeKind::Ok, ui.t(msg), None));
     }
     col.into()
