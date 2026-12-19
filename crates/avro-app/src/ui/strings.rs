@@ -367,6 +367,14 @@ pub const OPT_BANNER_DESC: T = t(
     "বদলানোর সময় পর্দায় কিছুক্ষণের জন্য বড় করে «বাংলা» বা «English» লেখা দেখাবে।",
     "Briefly shows a big “বাংলা” or “English” on the screen.",
 );
+pub const OPT_TOP_BAR: T = t(
+    "ভাসমান বার দেখান (বাংলা / English বোতাম)",
+    "Show the floating bar (বাংলা / English button)",
+);
+pub const OPT_TOP_BAR_DESC: T = t(
+    "পর্দার নিচে ডান দিকে একটি ছোট বার থাকে। এক ক্লিকেই বাংলা আর ইংরেজি বদলানো যায়, আর সবসময় দেখা যায় এখন কোন ভাষায় লেখা হচ্ছে। টেনে যেকোনো জায়গায় সরানো যায়।",
+    "A small bar at the bottom right of the screen. One click switches between Bangla and English, and it always shows which one you are typing. Drag it anywhere.",
+);
 pub const OPT_TYPED_LETTERS: T = t(
     "পরামর্শের ওপরে আমার লেখা ইংরেজি অক্ষরগুলো দেখান",
     "Show the English letters I typed above the suggestions",
@@ -625,6 +633,15 @@ pub const SWITCH_SYSTEM: T = t(
     "বাংলা আর ইংরেজির মধ্যে যেতে চাপুন:",
     "To go between Bangla and English, press:",
 );
+pub const SWITCH_BAR: T = t(
+    "সবচেয়ে সহজ: পর্দার নিচে ডান দিকের ছোট বারে এই বোতামে ক্লিক করুন।",
+    "Easiest: click this button on the small bar at the bottom right of the screen.",
+);
+pub const SWITCH_BAR_DESC: T = t(
+    "বোতামে সবসময় লেখা থাকে এখন কোন ভাষায় লেখা হচ্ছে। আবার ক্লিক করলে ইংরেজি। দরকার হলে বাংলা কি-বোর্ডও নিজে থেকে চালু হয়।",
+    "The button always shows which language you are typing; click again for English. It turns the Bangla keyboard on by itself if needed.",
+);
+pub const SWITCH_OR_KEYBOARD: T = t("অথবা কি-বোর্ড দিয়ে:", "Or with the keyboard:");
 pub const SWITCH_OR_KEY: T = t("অথবা এই চাবি:", "Or this key:");
 pub const SWITCH_HOLD_HINT: T = t(
     "প্রথম চাবিটি চেপে ধরে রেখে দ্বিতীয়টি একবার চাপুন।",

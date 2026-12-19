@@ -21,7 +21,11 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
         text_size_choices(app, ui),
     ]
     .spacing(ui.gap(18.0));
-    for flag in [Flag::HighContrast, Flag::ModeBanner, Flag::TypedLetters] {
+    let mut flags = vec![Flag::HighContrast, Flag::ModeBanner, Flag::TypedLetters];
+    if crate::platform::HAS_TOP_BAR {
+        flags.insert(0, Flag::TopBar);
+    }
+    for flag in flags {
         let (title, desc) = flag.texts();
         col = col.push(w::toggle(
             ui,

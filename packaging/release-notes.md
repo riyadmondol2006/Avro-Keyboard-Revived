@@ -11,11 +11,11 @@
 After installing, open **Avro Keyboard Revived** — a short welcome guide turns on Bangla typing and lets you practise.
 
 **Switching between Bangla and English**
-- Windows 8/10/11: press **Windows + Space** once to choose *Bangla*; on Windows 7 press the left **Alt + Shift**. Then **F12** switches Bangla ↔ English.
+- Windows: click the big **বাংলা / English** button on the small floating bar at the bottom right of the screen (it turns the Bangla keyboard on by itself). Or press **Windows + Space** once to choose *Bangla* (Windows 7: the left **Alt + Shift**), then **F12** switches Bangla ↔ English.
 - Mac: **Control + Space** or the 🌐 Globe key.
 - Linux (GNOME): **Super (Windows key) + Space**.
 
-Updates install automatically (you can turn this off in Settings → Updates). Every update is checked against the project's signing key before it is installed.
+Updates install automatically (you can turn this off in the app: **Help → About and updates**). Every update is checked against the project's signing key before it is installed.
 
 > **Mac note:** this build is not notarized by Apple yet. The first time, macOS may say it "cannot be opened". Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You may need to log out and back in once before *Avro Keyboard Revived* appears in your input sources.
 

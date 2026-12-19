@@ -199,6 +199,7 @@ pub enum Flag {
     HighContrast,
     ModeBanner,
     TypedLetters,
+    TopBar,
     AutoUpdate,
 }
 
@@ -223,6 +224,7 @@ macro_rules! flag_field {
             Flag::HighContrast => $($r)+.ui.high_contrast,
             Flag::ModeBanner => $($r)+.ui.show_mode_banner,
             Flag::TypedLetters => $($r)+.ui.show_typed_letters,
+            Flag::TopBar => $($r)+.ui.show_top_bar,
             Flag::AutoUpdate => $($r)+.updates.automatic,
         }
     };
@@ -241,7 +243,11 @@ impl Flag {
     fn affects_typing(self) -> bool {
         !matches!(
             self,
-            Flag::HighContrast | Flag::ModeBanner | Flag::TypedLetters | Flag::AutoUpdate
+            Flag::HighContrast
+                | Flag::ModeBanner
+                | Flag::TypedLetters
+                | Flag::TopBar
+                | Flag::AutoUpdate
         )
     }
 
@@ -264,6 +270,7 @@ impl Flag {
             Flag::HighContrast => (s::OPT_HIGH_CONTRAST, s::OPT_HIGH_CONTRAST_DESC),
             Flag::ModeBanner => (s::OPT_BANNER, s::OPT_BANNER_DESC),
             Flag::TypedLetters => (s::OPT_TYPED_LETTERS, s::OPT_TYPED_LETTERS_DESC),
+            Flag::TopBar => (s::OPT_TOP_BAR, s::OPT_TOP_BAR_DESC),
             Flag::AutoUpdate => (s::OPT_AUTO_UPDATE, s::OPT_AUTO_UPDATE_DESC),
         }
     }
@@ -276,6 +283,35 @@ pub fn text_size_name(size: TextSize) -> T {
         TextSize::ExtraLarge => s::SIZE_EXTRA_LARGE,
         TextSize::Huge => s::SIZE_HUGE,
     }
+}
+
+/// Fires when the settings file changes on disk (the floating bar moves or
+/// changes something while this window is open). A plain thread looks at
+/// the file's time every two seconds: the thread-pool executor has no
+/// timers, and this costs nothing measurable.
+fn config_file_changes() -> impl iced::futures::Stream<Item = Message> {
+    iced::stream::channel(1, async |output| {
+        std::thread::Builder::new()
+            .name("settings-file-watch".into())
+            .spawn(move || {
+                let mut output = output;
+                let mut last = Config::modified();
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    let now = Config::modified();
+                    if now != last {
+                        last = now;
+                        if output.try_send(Message::ConfigFileChanged).is_err()
+                            && output.is_closed()
+                        {
+                            return;
+                        }
+                    }
+                }
+            })
+            .ok();
+        std::future::pending::<()>().await;
+    })
 }
 
 pub fn parser_options(t: &EngineSettings) -> ParserOptions {
@@ -550,6 +586,9 @@ pub struct App {
     help_notice: Option<Notice>,
     /// Suggestions for "ami", shown in the text size preview.
     preview_candidates: Vec<String>,
+    /// Settings writes not finished yet (while > 0, a change of the file
+    /// on disk is our own).
+    saves_in_flight: std::cell::Cell<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -562,6 +601,9 @@ pub enum InstallEvent {
 pub enum Message {
     WindowOpened(window::Id),
     WindowFocused,
+    /// Another program (the floating bar, the input method) changed the
+    /// settings file.
+    ConfigFileChanged,
     Nav(Page),
     Toggle(Flag),
     SetLayout(String),
@@ -666,6 +708,7 @@ impl App {
             cheat: Vec::new(),
             help_notice: None,
             preview_candidates: Vec::new(),
+            saves_in_flight: std::cell::Cell::new(0),
         };
         app.typing_changed();
         app
@@ -699,6 +742,7 @@ impl App {
 
     fn save(&self) -> Task<Message> {
         let config = self.config.clone();
+        self.saves_in_flight.set(self.saves_in_flight.get() + 1);
         Task::perform(
             self.io
                 .run(move || config.save().map_err(|e| e.to_string())),
@@ -739,6 +783,7 @@ impl App {
                 iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocused),
                 _ => None,
             }),
+            Subscription::run(config_file_changes),
         ])
     }
 
@@ -775,6 +820,21 @@ impl App {
                 Some(icon) => window::set_icon(id, icon),
                 None => Task::none(),
             },
+            Message::ConfigFileChanged => {
+                if self.saves_in_flight.get() > 0 {
+                    return Task::none();
+                }
+                let disk = Config::load();
+                if disk != self.config {
+                    log::info!("the settings were changed by another program: reloading");
+                    let typing = disk.typing != self.config.typing;
+                    self.config = disk;
+                    if typing {
+                        self.typing_changed();
+                    }
+                }
+                Task::none()
+            }
             Message::WindowFocused => {
                 let ready = matches!(self.im.status, Some(ImStatus::Ready));
                 if self.shows_im_status() && !ready {
@@ -798,6 +858,20 @@ impl App {
                 if flag.affects_typing() {
                     self.typing_restored = false;
                     self.typing_changed();
+                }
+                if matches!(flag, Flag::TopBar) {
+                    // Start (or close) the bar only once the file says so:
+                    // the bar reads it when it starts.
+                    let config = self.config.clone();
+                    self.saves_in_flight.set(self.saves_in_flight.get() + 1);
+                    return Task::perform(
+                        self.io.run(move || {
+                            config.save().map_err(|e| e.to_string())?;
+                            platform::sync_top_bar(on);
+                            Ok(())
+                        }),
+                        Message::Saved,
+                    );
                 }
                 let save = self.save();
                 if matches!(flag, Flag::AutoUpdate) {
@@ -850,6 +924,8 @@ impl App {
                 self.save()
             }
             Message::Saved(result) => {
+                self.saves_in_flight
+                    .set(self.saves_in_flight.get().saturating_sub(1));
                 if let Err(e) = &result {
                     log::error!("could not save the configuration: {e}");
                 }
@@ -1564,6 +1640,7 @@ mod tests {
             Flag::Bijoy,
             Flag::OldStyleTyping,
             Flag::HighContrast,
+            Flag::TopBar,
             Flag::AutoUpdate,
         ] {
             let before = flag.get(&c);
@@ -1571,6 +1648,7 @@ mod tests {
             assert_eq!(flag.get(&c), !before);
         }
         assert!(c.typing.output_bijoy && c.ui.high_contrast && !c.updates.automatic);
+        assert!(!c.ui.show_top_bar);
     }
 
     #[test]

@@ -48,9 +48,9 @@ fn render(dir: &Path, name: &str, app: &App, size: (f32, f32)) {
     render_at(dir, name, app, app.view(), size);
 }
 
-/// A single element (not the whole window) at 820 × 560.
+/// A single element (not the whole window) at 820 × 760.
 fn render_element(dir: &Path, name: &str, app: &App, element: iced::Element<'_, Message>) {
-    render_at(dir, name, app, element, (820.0, 560.0));
+    render_at(dir, name, app, element, (820.0, 760.0));
 }
 
 fn render_at(
@@ -311,7 +311,7 @@ fn render_all_pages() {
             let panel = |a: &App| {
                 iced::widget::container(super::widgets::card(
                     a.ui(),
-                    super::switching::panel(a.ui(), (bn, en), toggle, two_steps),
+                    super::switching::panel(a.ui(), (bn, en), toggle, two_steps, two_steps),
                 ))
                 .padding(24)
                 .style(super::style::page(a.colors()))

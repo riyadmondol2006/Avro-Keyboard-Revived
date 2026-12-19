@@ -124,6 +124,7 @@ pub fn view<'a>(app: &App, ui: Ui) -> Element<'a, Message> {
         platform::how_to_switch(),
         &app.config.ui.toggle_shortcut,
         cfg!(target_os = "windows"),
+        platform::HAS_TOP_BAR && app.config.ui.show_top_bar,
     )
 }
 
@@ -135,6 +136,7 @@ pub fn panel<'a>(
     (bn, en): (&'static str, &'static str),
     toggle_shortcut: &str,
     two_steps: bool,
+    floating_bar: bool,
 ) -> Element<'a, Message> {
     let sentence = match ui.lang {
         avro_shared::UiLanguage::Bangla => bn,
@@ -150,6 +152,25 @@ pub fn panel<'a>(
     .spacing(ui.gap(12.0))
     .align_y(Alignment::Center);
     let mut col = column![title].spacing(ui.gap(20.0));
+
+    if floating_bar {
+        // The same green button as on the floating bar.
+        let button = container(w::bold("বাংলা", ui.body() * 1.1).color(ui.c.on_primary))
+            .padding([ui.gap(4.0), ui.gap(16.0)])
+            .style(style::candidate_selected(ui.c));
+        col = col.push(
+            row![
+                button,
+                w::bold(ui.t(s::SWITCH_BAR), ui.body() * 1.1)
+                    .color(ui.c.text)
+                    .width(Length::Fill)
+            ]
+            .spacing(ui.gap(14.0))
+            .align_y(Alignment::Center),
+        );
+        col = col.push(w::muted(ui, ui.t(s::SWITCH_BAR_DESC)));
+        col = col.push(w::bold(ui.t(s::SWITCH_OR_KEYBOARD), ui.body()).color(ui.c.text));
+    }
 
     let mut n = 0;
     let mut numbered = |t: s::T| -> String {

@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.1.0
+
+### New
+- **Floating বাংলা / English bar (Windows), on by default** — the classic Avro Top Bar, rebuilt. One big
+  button always shows which language you are typing and switches with one click; it turns the Avro
+  keyboard on by itself if another keyboard is active. It also shows the typing style (with a menu to
+  change it) and has a settings button. Drag it anywhere and it stays there; make it smaller or hide it
+  from its menu or from **Look**. It never takes the keyboard focus from the program you type in, hides
+  over full-screen videos and games, and follows the text size and high-contrast settings.
+- **Windows 7 and 8**, and **32-bit Windows**: one installer for Windows 7 SP1 to Windows 11, 32-bit and
+  64-bit. On Windows 7, Bangla text uses the Vrinda font when Nirmala UI is not installed.
+- **A friendlier settings window:** a new home page that says in one sentence whether Bangla typing is
+  ready, with one big button to fix it; the switching keys drawn as real keys; six clear pages; nine short
+  typing lessons with a ✓ when you get it right; pictures of the fixed keyboards; plainer Bangla
+  everywhere.
+
+### Faster and lighter
+- The settings window uses about a seventh of the memory (about 30 MB instead of 230 MB) and almost no
+  CPU: it now draws with the processor instead of starting the graphics card.
+- Typing: suggestions take under a millisecond per key; the word list's search uses less memory;
+  remembered choices load on the first key press instead of when a program starts; the built-in
+  autocorrect list is shared instead of copied.
+- The input method applies changes from the settings window and the floating bar at once, and moving the
+  bar never interrupts a word you are typing.
+
+### Fixed
+- Saving remembered choices no longer rewrites choices made in other programs at the same time.
+- The settings window no longer undoes changes made from the floating bar while it is open.
+
 ## 1.0.1
 
 ### Fixed
