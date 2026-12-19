@@ -28,6 +28,12 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
     let more = column![
         w::h2(ui, ui.t(s::HELP_MORE)),
         w::secondary(ui, ui.t(s::HELP_WELCOME_AGAIN), Some(Message::ShowWelcome)),
+        w::secondary(
+            ui,
+            ui.t(s::CONVERT_TITLE),
+            Some(Message::Nav(super::Page::Convert))
+        ),
+        w::muted(ui, ui.t(s::HOME_CONVERT_DESC)),
         w::secondary(ui, ui.t(s::HELP_LOGS), Some(Message::OpenLogs)),
         w::muted(ui, ui.t(s::HELP_LOGS_DESC)),
         w::secondary(ui, ui.t(s::HELP_WEBSITE), Some(Message::OpenWebsite)),

@@ -12,15 +12,16 @@ use super::{App, Flag, Message, Page, switching};
 use crate::platform::ImStatus;
 
 pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
-    column![
-        w::h1(ui, ui.t(s::NAV_HOME)),
-        status_card(app, ui),
-        w::card(ui, switching::view(app, ui)),
-        learn_card(app, ui),
-        updates_line(app, ui),
-    ]
-    .spacing(ui.gap(22.0))
-    .into()
+    let mut page = column![w::h1(ui, ui.t(s::NAV_HOME))].spacing(ui.gap(22.0));
+    if let Some(n) = &app.config_notice {
+        page = page.push(n.view(ui));
+    }
+    page.push(status_card(app, ui))
+        .push(w::card(ui, switching::view(app, ui)))
+        .push(learn_card(app, ui))
+        .push(convert_card(ui))
+        .push(updates_line(app, ui))
+        .into()
 }
 
 /// Is Bangla typing ready? Shared with the welcome guide.
@@ -142,6 +143,23 @@ fn learn_card(app: &App, ui: Ui) -> Element<'_, Message> {
         ui.t(s::HOME_LEARN_BUTTON),
         ready,
         Some(Message::Nav(Page::Practice)),
+    );
+    w::card(ui, column![heading, button].spacing(ui.gap(16.0)))
+}
+
+/// "Someone's text shows as Avwg evsjvq?" → the converter.
+fn convert_card<'a>(ui: Ui) -> Element<'a, Message> {
+    let heading = column![
+        w::h2(ui, ui.t(s::HOME_CONVERT_TITLE)),
+        w::muted(ui, ui.t(s::HOME_CONVERT_DESC)),
+    ]
+    .spacing(ui.gap(4.0));
+    let button = w::icon_button(
+        ui,
+        Glyph::ArrowRight,
+        ui.t(s::HOME_CONVERT_BUTTON),
+        false,
+        Some(Message::Nav(super::Page::Convert)),
     );
     w::card(ui, column![heading, button].spacing(ui.gap(16.0)))
 }

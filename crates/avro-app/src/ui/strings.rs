@@ -681,6 +681,78 @@ pub const LESSON_PICK_HINT: T = t(
     "প্রায় হয়ে গেছে! ওপরের তালিকায় «{0}» শব্দটিতে ক্লিক করুন।",
     "Almost there! Click «{0}» in the list above.",
 );
+pub const OPT_ENGLISH_DIGITS: T = t(
+    "সংখ্যা ইংরেজিতে লিখুন (123, ১২৩ নয়)",
+    "Type numbers in English (123, not ১২৩)",
+);
+pub const OPT_ENGLISH_DIGITS_DESC: T = t(
+    "ফোন নম্বর, ওটিপি কোড আর অনেক ফর্মে ইংরেজি সংখ্যা লাগে। চালু করলে বাংলা লেখার সময়ও 1 2 3 চাপলে 1 2 3-ই আসবে।",
+    "Phone numbers, OTP codes and many forms need English digits. When on, 1 2 3 stay 1 2 3 while typing Bangla.",
+);
+pub const CONFIG_DAMAGED: T = t(
+    "আপনার সেটিংসের ফাইলটি নষ্ট হয়ে গিয়েছিল, তাই সাধারণ সেটিংস দিয়ে আবার শুরু হয়েছে। দরকার হলে সেটিংসগুলো আবার বেছে নিন। পুরোনো ফাইলটি রাখা আছে: {0}",
+    "Your settings file was damaged, so Avro started again with the normal settings. Please choose your settings again if needed. The old file was kept: {0}",
+);
+pub const HOME_CONVERT_TITLE: T = t(
+    "কারও পাঠানো লেখা «Avwg evsjvq»-এর মতো অদ্ভুত দেখাচ্ছে?",
+    "Someone's text looks like «Avwg evsjvq»?",
+);
+pub const HOME_CONVERT_DESC: T = t(
+    "পুরোনো বিজয় (SutonnyMJ) ফন্টে লেখা অন্য জায়গায় এভাবে দেখায়। এক ক্লিকে পড়ার মতো বাংলা করে নিন।",
+    "Text written with the old Bijoy (SutonnyMJ) fonts looks like this elsewhere. Turn it into readable Bangla in one click.",
+);
+pub const HOME_CONVERT_BUTTON: T = t("লেখা ঠিক করুন", "Fix the text");
+pub const CONVERT_TITLE: T = t("পুরোনো বিজয় লেখা ঠিক করুন", "Fix old Bijoy text");
+pub const CONVERT_INTRO: T = t(
+    "লেখাটি কপি করে নিচের «লেখা বসান» বোতাম চাপুন। ঠিক করা বাংলা নিচে দেখাবে; «কপি করুন» চেপে যেখানে দরকার সেখানে বসান।",
+    "Copy the text, then press «Paste text» below. The fixed Bangla appears underneath; press «Copy» and paste it where you need it.",
+);
+pub const CONVERT_PLACEHOLDER: T = t("এখানে লেখা বসান (Ctrl + V)", "Put the text here (Ctrl + V)");
+pub const CONVERT_PASTE: T = t("লেখা বসান", "Paste text");
+pub const CONVERT_CLEAR: T = t("মুছে ফেলুন", "Clear");
+pub const CONVERT_DIRECTION: T = t("কী করবেন", "What to do");
+pub const CONVERT_TO_UNICODE: T = t("বিজয় → সাধারণ বাংলা", "Bijoy → normal Bangla");
+pub const CONVERT_TO_UNICODE_DESC: T = t(
+    "অদ্ভুত অক্ষরে লেখা (যেমন Avwg evsjvq) পড়ার মতো বাংলা হবে: আমি বাংলায়।",
+    "Strange letters (such as Avwg evsjvq) become readable Bangla: আমি বাংলায়.",
+);
+pub const CONVERT_TO_BIJOY: T = t("সাধারণ বাংলা → বিজয়", "Normal Bangla → Bijoy");
+pub const CONVERT_TO_BIJOY_DESC: T = t(
+    "শুধু যদি কেউ SutonnyMJ-এর মতো পুরোনো ফন্টে লেখা চায়।",
+    "Only if someone needs the text in an old font such as SutonnyMJ.",
+);
+pub const CONVERT_RESULT: T = t("ফলাফল", "Result");
+pub const CONVERT_EMPTY: T = t(
+    "ওপরে লেখা বসালে এখানে দেখাবে।",
+    "Put text above and it appears here.",
+);
+pub const CONVERT_COPY: T = t("কপি করুন", "Copy");
+pub const CONVERT_COPIED: T = t(
+    "কপি হয়েছে। এখন যেখানে দরকার সেখানে Ctrl + V চেপে বসান।",
+    "Copied. Now press Ctrl + V where you need it.",
+);
+pub const CONVERT_BIJOY_NOTE: T = t(
+    "এই লেখা শুধু SutonnyMJ-এর মতো বিজয় ফন্টেই ঠিকমতো দেখাবে।",
+    "This text only shows correctly in a Bijoy font such as SutonnyMJ.",
+);
+pub const IMPORT_TITLE: T = t(
+    "আগের অভ্র কিবোর্ড থেকে আপনার শব্দ আনুন",
+    "Bring your words from the old Avro Keyboard",
+);
+pub const IMPORT_DESC: T = t(
+    "এই কম্পিউটারে আগের অভ্র কিবোর্ডে আপনি যে শব্দগুলো যোগ করেছিলেন, আর তালিকা থেকে যেগুলো বেছে নিতেন, সেগুলো এখানে আনা যায়। আগের অভ্রর কিছুই বদলাবে না।",
+    "The words you added to the old Avro Keyboard on this computer, and the suggestions you used to pick, can be brought here. Nothing in the old Avro changes.",
+);
+pub const IMPORT_BUTTON: T = t("শব্দগুলো আনুন", "Bring the words");
+pub const IMPORT_BUSY: T = t("আনা হচ্ছে…", "Bringing them…");
+pub const IMPORT_DONE: T = t(
+    "আনা হয়েছে: {0}টি নতুন শব্দ আর {1}টি বেছে নেওয়া শব্দ।",
+    "Done: {0} new words and {1} remembered choices.",
+);
+pub const IMPORT_FAILED: T = t(
+    "আগের অভ্রর শব্দগুলো আনা গেল না।",
+    "The old Avro's words could not be brought in.",
+);
 pub const SWITCH_OR_KEY: T = t("অথবা এই চাবি:", "Or this key:");
 pub const SWITCH_HOLD_HINT: T = t(
     "প্রথম চাবিটি চেপে ধরে রেখে দ্বিতীয়টি একবার চাপুন।",

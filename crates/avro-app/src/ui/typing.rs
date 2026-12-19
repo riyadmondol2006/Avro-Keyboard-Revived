@@ -59,6 +59,9 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
         }
     }
 
+    // Phone numbers, OTP codes and many forms need 123, not ১২৩.
+    col = col.push(toggle(ui, c, Flag::EnglishDigits));
+
     // On Windows the switch key matters to everyone (F12). On Linux and
     // macOS the system's own shortcut does the job, so it is advanced.
     let switch_key_main = cfg!(target_os = "windows");

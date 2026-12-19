@@ -299,6 +299,11 @@ impl TextService_Impl {
             .as_mut()
             .map(|w| w.poll_user_data())
             .unwrap_or_default();
+        // For the date suggestions ("tarikh"); cheap, and this runs at most
+        // every two seconds.
+        self.engine
+            .borrow_mut()
+            .set_today(avro_shared::clock::local_today());
         // The typing settings, if they changed. Moving the floating bar
         // and other look settings change the file too: that must neither
         // interrupt the word being typed nor reload the word lists in

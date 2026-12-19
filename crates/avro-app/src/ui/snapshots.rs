@@ -231,6 +231,11 @@ fn render_all_pages() {
         shots.render(&format!("look-{tag}"), &a, SMALL);
         shots.render(&format!("full-look-{tag}"), &a, FULL);
 
+        // --- fix old Bijoy text
+        let mut a = page(lang, Page::Convert);
+        a.convert.set_text("Avwg evsjvq Mvb MvB|");
+        shots.render(&format!("full-convert-{tag}"), &a, FULL);
+
         // --- help, with an update being installed
         let mut a = page(lang, Page::Help);
         shots.render(&format!("help-{tag}"), &a, SMALL);

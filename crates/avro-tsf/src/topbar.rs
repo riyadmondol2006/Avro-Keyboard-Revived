@@ -1249,11 +1249,9 @@ fn paint_bar(b: &mut Bar, hdc: HDC, rc: &RECT) {
 // Actions
 
 fn save_config(change: impl FnOnce(&mut Config)) {
-    // Start from the file, not our copy: the settings window may have
-    // changed something else in the meantime.
-    let mut c = Config::load();
-    change(&mut c);
-    if let Err(e) = c.save() {
+    // Change just this on the file, not our copy: the settings window may
+    // have changed something else meanwhile. A damaged file is left alone.
+    if let Err(e) = Config::update(change) {
         log::warn!("could not save the settings: {e}");
     }
 }

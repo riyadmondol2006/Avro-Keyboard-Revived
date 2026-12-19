@@ -7,6 +7,7 @@
 //! the UI thread and reports back with a [`Message`].
 
 mod cheatsheet;
+mod convert;
 mod help;
 mod home;
 mod icons;
@@ -136,6 +137,9 @@ pub enum Page {
     Words,
     Look,
     Help,
+    /// "Fix old Bijoy text" (opened from Home and Help; not in the
+    /// sidebar, which keeps six items).
+    Convert,
 }
 
 impl Page {
@@ -157,6 +161,7 @@ impl Page {
             Page::Words => s::NAV_WORDS,
             Page::Look => s::NAV_LOOK,
             Page::Help => s::NAV_HELP,
+            Page::Convert => s::CONVERT_TITLE,
         }
     }
 
@@ -168,6 +173,7 @@ impl Page {
             Page::Words => Glyph::Words,
             Page::Look => Glyph::Look,
             Page::Help => Glyph::Help,
+            Page::Convert => Glyph::Words,
         }
     }
 }
@@ -201,6 +207,7 @@ pub enum Flag {
     TypedLetters,
     TopBar,
     StartWithWindows,
+    EnglishDigits,
     AutoUpdate,
 }
 
@@ -226,6 +233,7 @@ macro_rules! flag_field {
             Flag::ModeBanner => $($r)+.ui.show_mode_banner,
             Flag::TypedLetters => $($r)+.ui.show_typed_letters,
             Flag::TopBar => $($r)+.ui.show_top_bar,
+            Flag::EnglishDigits => $($r)+.typing.english_digits,
             Flag::StartWithWindows => $($r)+.ui.start_with_windows,
             Flag::AutoUpdate => $($r)+.updates.automatic,
         }
@@ -274,6 +282,7 @@ impl Flag {
             Flag::ModeBanner => (s::OPT_BANNER, s::OPT_BANNER_DESC),
             Flag::TypedLetters => (s::OPT_TYPED_LETTERS, s::OPT_TYPED_LETTERS_DESC),
             Flag::TopBar => (s::OPT_TOP_BAR, s::OPT_TOP_BAR_DESC),
+            Flag::EnglishDigits => (s::OPT_ENGLISH_DIGITS, s::OPT_ENGLISH_DIGITS_DESC),
             Flag::StartWithWindows => (s::OPT_START_WITH_WINDOWS, s::OPT_START_WITH_WINDOWS_DESC),
             Flag::AutoUpdate => (s::OPT_AUTO_UPDATE, s::OPT_AUTO_UPDATE_DESC),
         }
@@ -294,8 +303,7 @@ pub fn text_size_name(size: TextSize) -> T {
 /// check) are taken from the file, so this window never writes back an old
 /// copy of them.
 fn save_merged(mut mine: Config) -> Result<(), String> {
-    if Config::modified().is_some() {
-        let disk = Config::load();
+    if let Ok(disk) = Config::try_load() {
         mine.ui.top_bar_position = disk.ui.top_bar_position;
         mine.ui.top_bar_compact = disk.ui.top_bar_compact;
         mine.ui.top_bar_hint_shown = disk.ui.top_bar_hint_shown;
@@ -662,6 +670,13 @@ pub struct App {
     /// Settings writes not finished yet (while > 0, a change of the file
     /// on disk is our own).
     saves_in_flight: std::cell::Cell<u32>,
+    convert: convert::Convert,
+    /// Where the original Avro Keyboard keeps the user's words (Windows).
+    original_avro: Option<std::path::PathBuf>,
+    importing: bool,
+    import_notice: Option<Notice>,
+    /// The settings file was damaged and set aside (shown on Home).
+    config_notice: Option<Notice>,
 }
 
 #[derive(Debug, Clone)]
@@ -696,6 +711,15 @@ pub enum Message {
     LessonInput(String),
     LessonPick(String),
     LessonGo(usize),
+
+    ConvertEdit(iced::widget::text_editor::Action),
+    ConvertPaste,
+    ConvertPasted(Option<String>),
+    ConvertClear,
+    ConvertDirection(bool),
+    ConvertCopy,
+    ImportAvro,
+    AvroImported(Result<userdata::ImportReport, String>),
 
     PracticeInput(String),
     PracticeExample(&'static str),
@@ -743,7 +767,19 @@ pub enum Message {
 
 impl App {
     fn boot() -> (App, Task<Message>) {
-        let app = App::new(Config::load());
+        // A damaged settings file is set aside (and the user told), never
+        // silently replaced.
+        let (config, backup) = Config::load_or_backup();
+        let mut app = App::new(config);
+        if let Some(path) = backup {
+            log::warn!("the settings file was damaged; kept as {}", path.display());
+            app.config_notice = Some(Notice::new(
+                NoticeKind::Warning,
+                Text::with(s::CONFIG_DAMAGED, path.display().to_string()),
+            ));
+        }
+        app.original_avro = userdata::find_original_avro();
+        let app = app;
         let load = Task::perform(
             app.io
                 .run(|| Ok((userdata::load_user_autocorrect(), userdata::load_choices()))),
@@ -788,6 +824,11 @@ impl App {
             help_notice: None,
             preview_candidates: Vec::new(),
             saves_in_flight: std::cell::Cell::new(0),
+            convert: convert::Convert::default(),
+            original_avro: None,
+            importing: false,
+            import_notice: None,
+            config_notice: None,
         };
         app.typing_changed();
         app
@@ -1039,6 +1080,76 @@ impl App {
             Message::LessonGo(index) => {
                 self.lessons.go(index);
                 operation::focus(LESSON_INPUT)
+            }
+            Message::ConvertEdit(action) => {
+                let edit = action.is_edit();
+                self.convert.input.perform(action);
+                if edit {
+                    self.convert.update();
+                }
+                Task::none()
+            }
+            Message::ConvertPaste => iced::clipboard::read().map(Message::ConvertPasted),
+            Message::ConvertPasted(text) => {
+                if let Some(text) = text {
+                    self.convert.set_text(&text);
+                }
+                Task::none()
+            }
+            Message::ConvertClear => {
+                self.convert.set_text("");
+                Task::none()
+            }
+            Message::ConvertDirection(to_unicode) => {
+                self.convert.to_unicode = to_unicode;
+                self.convert.chosen = true;
+                self.convert.update();
+                Task::none()
+            }
+            Message::ConvertCopy => {
+                self.convert.copied = true;
+                iced::clipboard::write(self.convert.output.clone())
+            }
+            Message::ImportAvro => {
+                let Some(dir) = self.original_avro.clone() else {
+                    return Task::none();
+                };
+                self.importing = true;
+                self.import_notice = None;
+                Task::perform(
+                    self.io.run(move || userdata::import_original_avro(&dir)),
+                    Message::AvroImported,
+                )
+            }
+            Message::AvroImported(result) => {
+                self.importing = false;
+                match result {
+                    Ok(r) => {
+                        self.import_notice = Some(Notice::new(
+                            NoticeKind::Ok,
+                            Text::T(
+                                s::IMPORT_DONE,
+                                vec![
+                                    s::num(self.config.ui.language, r.words_added),
+                                    s::num(self.config.ui.language, r.choices_added),
+                                ],
+                            ),
+                        ));
+                        // Read both lists again: saving the old copy would
+                        // undo the import.
+                        Task::perform(
+                            self.io.run(|| {
+                                Ok((userdata::load_user_autocorrect(), userdata::load_choices()))
+                            }),
+                            Message::UserDataLoaded,
+                        )
+                    }
+                    Err(e) => {
+                        log::warn!("import from the original Avro failed: {e}");
+                        self.import_notice = Some(Notice::error(s::IMPORT_FAILED, e));
+                        Task::none()
+                    }
+                }
             }
             Message::PracticeInput(text) => {
                 self.practice.set_input(text);
@@ -1409,6 +1520,7 @@ impl App {
                 Page::Words => words::view(self, ui),
                 Page::Look => look::view(self, ui),
                 Page::Help => help::view(self, ui),
+                Page::Convert => convert::view(self, ui),
             };
             let mut body = column![].spacing(ui.gap(20.0));
             if let Some(e) = &self.save_error {
