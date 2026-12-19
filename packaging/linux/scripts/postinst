@@ -1,0 +1,16 @@
+#!/bin/sh
+# Enable the daily automatic update timer (can be turned off in the
+# settings app, which writes /etc/avro-keyboard-revived/automatic-updates).
+set -e
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl enable --now avro-keyboard-revived-update.timer >/dev/null 2>&1 || true
+fi
+# Refresh the IBus engine cache so the new engine shows up.
+if command -v ibus >/dev/null 2>&1; then
+    ibus write-cache --system >/dev/null 2>&1 || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+exit 0

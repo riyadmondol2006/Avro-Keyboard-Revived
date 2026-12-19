@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Avro Keyboard Revived
+Name[bn]=অভ্র কিবোর্ড রিভাইভড
+GenericName=Bangla Keyboard Settings
+GenericName[bn]=বাংলা কিবোর্ড সেটিংস
+Comment=Type Bangla easily: settings, practice and help
+Comment[bn]=সহজে বাংলা লিখুন: সেটিংস, অনুশীলন ও সাহায্য
+Exec=avro-keyboard-revived
+Icon=avro-keyboard-revived
+Terminal=false
+Categories=Utility;Settings;
+Keywords=Bangla;Bengali;Avro;keyboard;input;IBus;বাংলা;অভ্র;
+StartupNotify=true

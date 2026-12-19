@@ -1,0 +1,88 @@
+[package]
+name = "avro-imk"
+description = "macOS input method (InputMethodKit) for Avro Keyboard Revived"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "AvroRevivedInput"
+path = "src/main.rs"
+
+[features]
+# Catch Objective-C exceptions raised while talking to client applications
+# (e.g. when an app quits in the middle of a call) instead of letting them
+# reach Rust's panic handling, which would abort the input method. Needs
+# clang to compile a tiny Objective-C helper: always available on macOS, but
+# not the default C compiler when cross-checking from Linux. Release builds
+# should enable it.
+objc-exceptions = ["objc2/exception"]
+
+# Pure Rust and platform independent (the key mapping and menu texts are
+# unit-tested on every OS).
+[dependencies]
+avro-core.workspace = true
+avro-shared.workspace = true
+log.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# `disable-encoding-assertions`: the IMK client object is a proxy whose class
+# does not declare the IMKTextInput methods it forwards, so debug builds would
+# otherwise panic with "method not found" on every call to the client.
+objc2 = { version = "0.6", features = ["disable-encoding-assertions"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSAttributedString",
+    "NSBundle",
+    "NSDictionary",
+    "NSEnumerator",
+    "NSGeometry",
+    "NSObjCRuntime",
+    "NSObject",
+    "NSRange",
+    "NSString",
+    "NSURL",
+    "NSValue",
+    "objc2-core-foundation",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "libc",
+    "NSApplication",
+    "NSAttributedString",
+    "NSBezierPath",
+    "NSCell",
+    "NSColor",
+    "NSEvent",
+    "NSFont",
+    "NSGraphics",
+    "NSMenu",
+    "NSMenuItem",
+    "NSPanel",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSScreen",
+    "NSStringDrawing",
+    "NSView",
+    "NSWindow",
+] }
+objc2-input-method-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-app-kit",
+    "IMKInputController",
+    "IMKServer",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFBase",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+    "CFURL",
+] }

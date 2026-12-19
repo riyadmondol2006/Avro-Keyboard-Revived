@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Avro Keyboard Revived: IBus component -->
+<component>
+  <name>org.freedesktop.IBus.AvroKeyboardRevived</name>
+  <description>Avro Keyboard Revived</description>
+  <exec>/usr/libexec/ibus-engine-avro-revived --ibus</exec>
+  <version>1.0.0</version>
+  <author>Avro Keyboard Revived contributors</author>
+  <license>MPL-2.0</license>
+  <homepage>https://github.com/riyadmondol2006/Avro-Keyboard-Revived</homepage>
+  <textdomain>avro-keyboard-revived</textdomain>
+  <engines>
+    <engine>
+      <name>avro-keyboard-revived</name>
+      <language>bn</language>
+      <license>MPL-2.0</license>
+      <author>Avro Keyboard Revived contributors</author>
+      <icon>/usr/share/icons/hicolor/scalable/apps/avro-keyboard-revived.svg</icon>
+      <layout>us</layout>
+      <longname>Bangla (Avro Keyboard Revived)</longname>
+      <description>Type Bangla with Avro Phonetic or a fixed keyboard layout</description>
+      <rank>99</rank>
+      <symbol>অ</symbol>
+      <setup>/usr/bin/avro-keyboard-revived</setup>
+      <textdomain>avro-keyboard-revived</textdomain>
+    </engine>
+  </engines>
+</component>

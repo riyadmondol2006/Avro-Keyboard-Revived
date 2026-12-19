@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+# Only on real removal, not on upgrade.
+case "$1" in
+    remove|purge|0)
+        if [ -d /run/systemd/system ]; then
+            systemctl disable --now avro-keyboard-revived-update.timer >/dev/null 2>&1 || true
+        fi
+        ;;
+esac
+exit 0

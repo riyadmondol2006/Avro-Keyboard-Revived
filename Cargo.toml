@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "MPL-2.0"
+authors = ["riyadmondol2006"]
+repository = "https://github.com/riyadmondol2006/Avro-Keyboard-Revived"
+rust-version = "1.88"
+
+[workspace.dependencies]
+avro-core = { path = "crates/avro-core" }
+avro-shared = { path = "crates/avro-shared" }
+regex = { version = "1.11", default-features = false, features = ["std", "perf", "unicode-perl"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+log = { version = "0.4", features = ["std"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+panic = "unwind"

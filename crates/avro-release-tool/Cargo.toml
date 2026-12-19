@@ -1,0 +1,15 @@
+[package]
+name = "avro-release-tool"
+description = "Release helper: Ed25519 key generation and signing of SHA256SUMS for the auto-updater"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+base64 = "0.22"
+getrandom = "0.2"

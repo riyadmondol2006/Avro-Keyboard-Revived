@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets
+      - name: Unit tests
+        run: cargo test --workspace
+
+  ibus:
+    name: Linux IBus integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install IBus
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ibus python3-gi gir1.2-ibus-1.0 dbus dbus-x11
+      - name: Build engine
+        run: cargo build -p avro-ibus
+      - name: Run IBus tests
+        run: tests/ibus/run.sh target/debug/ibus-engine-avro-revived
+
+  windows-tsf:
+    name: Windows input method (end-to-end)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build text service
+        run: cargo build --release -p avro-tsf --lib --example e2e_notepad
+      - name: Register
+        shell: pwsh
+        run: |
+          $dll = "$PWD\target\release\avro_tsf.dll"
+          $readobj = "C:\Program Files\LLVM\bin\llvm-readobj.exe"
+          if (Test-Path $readobj) { & $readobj --coff-imports $dll | Select-String "Name: .*\.dll" }
+          try { [System.Runtime.InteropServices.NativeLibrary]::Load($dll) | Out-Null; "LoadLibrary OK" } catch { "LoadLibrary failed: $($_.Exception.Message)" }
+          $p = Start-Process regsvr32.exe -ArgumentList '/s', "`"$dll`"" -Wait -PassThru
+          "regsvr32 exit code: $($p.ExitCode)"
+          reg query "HKLM\SOFTWARE\Classes\CLSID\{68624540-4290-49B7-88B0-4053F4276758}\InprocServer32"
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+      - name: Type in Notepad
+        run: target\release\examples\e2e_notepad.exe
+      - name: Text service log
+        if: always()
+        shell: pwsh
+        run: Get-Content "$env:APPDATA\Avro Keyboard Revived\logs\windows-tsf.log" -ErrorAction SilentlyContinue
