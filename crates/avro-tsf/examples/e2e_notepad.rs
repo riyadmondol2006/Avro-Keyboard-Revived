@@ -180,8 +180,22 @@ mod win {
         let all = read_text(edit);
         println!("after F12 + 'ok ' -> {all:?}");
 
+        // Back to Bangla; Enter after a word commits it and makes a new line.
+        press(VK_F12);
+        sleep(Duration::from_millis(500));
+        type_ascii("tumi");
+        press(VK_RETURN);
+        type_ascii("ki");
+        press(VK_SPACE);
+        sleep(Duration::from_millis(800));
+        let last = read_text(edit);
+        println!("after F12 + 'tumi<Enter>ki ' -> {last:?}");
+
         let _ = child.kill();
-        let ok = bangla.starts_with("আমি বাংলা") && all.ends_with("ok ");
+        let ok = bangla == "আমি বাংলা "
+            && all == "আমি বাংলা ok "
+            && last.starts_with("আমি বাংলা ok তুমি")
+            && (last.ends_with("\r\nকি ") || last.ends_with("\nকি ") || last.ends_with("\rকি "));
         println!("{}", if ok { "E2E PASSED" } else { "E2E FAILED" });
         if ok { 0 } else { 1 }
     }

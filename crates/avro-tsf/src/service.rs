@@ -23,7 +23,12 @@ use avro_shared::config::ConfigWatcher;
 use avro_shared::{Config, UiLanguage, userdata};
 use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
 use windows::Win32::System::Variant::{VARIANT, VT_I4};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+    SendInput, VIRTUAL_KEY,
+};
 use windows::Win32::UI::TextServices::*;
+use windows::Win32::UI::WindowsAndMessaging::GetMessageExtraInfo;
 use windows_core::{BOOL, ComObject, GUID, IUnknownImpl, Interface, Ref, implement};
 
 use crate::candidate::{self, Banner, CandidateWindow, Style};
@@ -35,6 +40,42 @@ use crate::util::{guard, wide};
 
 const MODE_ENGLISH: i32 = 0;
 const MODE_BANGLA: i32 = 1;
+
+/// Marks key presses we re-send ourselves ("AVRO").
+const REPLAY_MAGIC: usize = 0x4156_524F;
+
+/// Was the key being processed re-sent by us?
+fn is_replayed_key() -> bool {
+    unsafe { GetMessageExtraInfo().0 as usize == REPLAY_MAGIC }
+}
+
+/// TSF has already taken a key we claimed out of the application's queue.
+/// When the engine did not use it (Space or Enter ending a word, an
+/// unmapped key, a shortcut), send it again: it arrives *after* the text
+/// we just committed, exactly as the user typed it.
+fn replay_key(wparam: WPARAM, lparam: LPARAM) {
+    let scan = ((lparam.0 >> 16) & 0xff) as u16;
+    let extended = (lparam.0 >> 24) & 1 == 1;
+    let input = INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(wparam.0 as u16),
+                wScan: scan,
+                dwFlags: if extended {
+                    KEYEVENTF_EXTENDEDKEY
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
+                time: 0,
+                dwExtraInfo: REPLAY_MAGIC,
+            },
+        },
+    };
+    unsafe {
+        SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+    }
+}
 
 #[implement(
     ITfTextInputProcessorEx,
@@ -738,6 +779,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         lparam: LPARAM,
     ) -> windows_core::Result<BOOL> {
         guard("OnTestKeyDown", || {
+            if is_replayed_key() {
+                return Ok(BOOL(0));
+            }
             self.poll_config(false);
             let fixed = !self.engine.borrow().is_phonetic();
             let key = keys::key_input(wparam, lparam, fixed);
@@ -761,6 +805,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         lparam: LPARAM,
     ) -> windows_core::Result<BOOL> {
         guard("OnKeyDown", || {
+            if is_replayed_key() {
+                return Ok(BOOL(0));
+            }
             let fixed = !self.engine.borrow().is_phonetic();
             let key = keys::key_input(wparam, lparam, fixed);
             if !self.would_eat(&key) {
@@ -774,8 +821,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             self.save_choices(false);
             if result.handled {
                 self.eaten.borrow_mut().insert(wparam.0);
+            } else {
+                replay_key(wparam, lparam);
             }
-            Ok(result.handled.into())
+            Ok(BOOL(1))
         })
     }
 
