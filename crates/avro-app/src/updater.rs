@@ -110,8 +110,53 @@ pub fn parse_tag(tag: &str) -> Option<Version> {
     Version::parse(tag.trim().trim_start_matches(['v', 'V'])).ok()
 }
 
-/// Check GitHub for a newer version. Blocking (run it off the UI thread).
-pub fn check() -> Result<Check, String> {
+/// `latest.json`, attached to every release. It is fetched through
+/// github.com's normal download links, which (unlike the GitHub API) have no
+/// 60-requests-per-hour limit per IP address — important where many people
+/// share one public IP address (mobile and home internet behind CGNAT).
+#[derive(Debug, Deserialize)]
+struct Manifest {
+    version: String,
+    #[serde(default)]
+    notes: String,
+    page_url: String,
+    #[serde(default)]
+    assets: Vec<Asset>,
+}
+
+fn decide(
+    version: &str,
+    notes: String,
+    page_url: String,
+    assets: Vec<Asset>,
+) -> Result<Check, String> {
+    let Some(v) = parse_tag(version) else {
+        return Err(format!("release {version} is not a version number"));
+    };
+    if v <= current_version() {
+        return Ok(Check::UpToDate);
+    }
+    Ok(Check::Available(Release {
+        version: v.to_string(),
+        notes,
+        page_url,
+        assets,
+    }))
+}
+
+fn check_manifest() -> Result<Check, String> {
+    let url = format!("https://github.com/{GITHUB_REPO}/releases/latest/download/latest.json");
+    let m: Manifest = agent()
+        .get(&url)
+        .call()
+        .map_err(|e| format!("could not reach GitHub: {e}"))?
+        .body_mut()
+        .read_json()
+        .map_err(|e| format!("unexpected update information: {e}"))?;
+    decide(&m.version, m.notes, m.page_url, m.assets)
+}
+
+fn check_api() -> Result<Check, String> {
     let url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
     let mut resp = agent()
         .get(&url)
@@ -125,18 +170,23 @@ pub fn check() -> Result<Check, String> {
     if rel.draft || rel.prerelease {
         return Ok(Check::UpToDate);
     }
-    let Some(v) = parse_tag(&rel.tag_name) else {
-        return Err(format!("release tag {} is not a version", rel.tag_name));
-    };
-    if v <= current_version() {
-        return Ok(Check::UpToDate);
+    decide(
+        &rel.tag_name,
+        rel.body.unwrap_or_default(),
+        rel.html_url,
+        rel.assets,
+    )
+}
+
+/// Check GitHub for a newer version. Blocking (run it off the UI thread).
+pub fn check() -> Result<Check, String> {
+    match check_manifest() {
+        Ok(c) => Ok(c),
+        Err(e) => {
+            log::info!("latest.json unavailable ({e}); asking the GitHub API");
+            check_api()
+        }
     }
-    Ok(Check::Available(Release {
-        version: v.to_string(),
-        notes: rel.body.unwrap_or_default(),
-        page_url: rel.html_url,
-        assets: rel.assets,
-    }))
 }
 
 /// Which release file this installation needs.
@@ -589,6 +639,20 @@ mod tests {
         assert_eq!(parse_tag("v1.2.3"), Some(Version::new(1, 2, 3)));
         assert_eq!(parse_tag("1.0.0"), Some(Version::new(1, 0, 0)));
         assert!(parse_tag("nightly").is_none());
+    }
+
+    #[test]
+    fn manifest_parses() {
+        let json = r#"{"version":"9.9.9","notes":"n","page_url":"https://x","assets":[{"name":"a","browser_download_url":"https://x/a","size":3}]}"#;
+        let m: Manifest = serde_json::from_str(json).unwrap();
+        match decide(&m.version, m.notes, m.page_url, m.assets).unwrap() {
+            Check::Available(r) => assert_eq!((r.version.as_str(), r.assets.len()), ("9.9.9", 1)),
+            Check::UpToDate => panic!("9.9.9 must be newer"),
+        }
+        assert_eq!(
+            decide("v0.0.1", String::new(), String::new(), Vec::new()).unwrap(),
+            Check::UpToDate
+        );
     }
 
     #[test]

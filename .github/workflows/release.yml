@@ -203,6 +203,23 @@ jobs:
           if [ -f "CHANGELOG.md" ]; then
             awk -v v="## $V" '$0 ~ "^## " { p = ($0 ~ v) } p' CHANGELOG.md >> notes.md || true
           fi
+      - name: Update manifest (latest.json)
+        run: |
+          V=${{ needs.version.outputs.version }}
+          TAG=${{ needs.version.outputs.tag }}
+          python3 - "$V" "$TAG" <<'PY'
+          import json, os, sys
+          v, tag = sys.argv[1], sys.argv[2]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          base = f"https://github.com/{repo}/releases/download/{tag}/"
+          assets = [{"name": n, "browser_download_url": base + n, "size": os.path.getsize(os.path.join("release", n))}
+                    for n in sorted(os.listdir("release"))]
+          manifest = {"version": v, "notes": open("notes.md", encoding="utf-8").read(),
+                      "page_url": f"https://github.com/{repo}/releases/tag/{tag}", "assets": assets}
+          with open("release/latest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=1)
+          PY
+          cat release/latest.json | head -20
       - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
