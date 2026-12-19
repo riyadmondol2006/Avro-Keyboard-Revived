@@ -14,6 +14,7 @@ pub mod abbreviation;
 pub mod autocorrect;
 pub mod bijoy;
 pub mod chars;
+pub mod date;
 pub mod dictionary;
 pub mod engine;
 pub mod fixed;

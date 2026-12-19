@@ -82,8 +82,15 @@ struct PhoneticState {
     /// The item picked automatically for the current letters. Only a
     /// different choice is remembered.
     default_selected: usize,
+    /// Items before this index came from the suggester; the ones after it
+    /// (today's date) are never remembered.
+    suggested: usize,
     suggester: Suggester,
 }
+
+/// Phonetic words that offer today's date as suggestions (তারিখ, আজকের
+/// তারিখ).
+const DATE_WORDS: [&str; 2] = ["tarikh", "ajkertarikh"];
 
 /// The engine. One instance per input context (text field / window).
 #[derive(Debug)]
@@ -94,6 +101,8 @@ pub struct Engine {
     mode: InputMode,
     phonetic: PhoneticState,
     fixed: Option<FixedEngine>,
+    /// The local date `(year, month, day)`, set by the frontend.
+    today: Option<(i32, u32, u32)>,
 }
 
 impl Default for Engine {
@@ -111,6 +120,7 @@ impl Engine {
             mode: InputMode::Bangla,
             phonetic: PhoneticState::default(),
             fixed: None,
+            today: None,
         };
         e.set_settings(settings);
         e
@@ -156,6 +166,14 @@ impl Engine {
 
     pub fn mode(&self) -> InputMode {
         self.mode
+    }
+
+    /// Tell the engine today's local date `(year, month, day)`. Typing
+    /// `tarikh` (or `ajkertarikh`) then also suggests the date in Bangla,
+    /// e.g. "২০ ডিসেম্বর ২০২৬" and "৫ পৌষ ১৪৩৩ বঙ্গাব্দ". `None` turns that
+    /// off. Cheap; frontends call it whenever the date may have changed.
+    pub fn set_today(&mut self, today: Option<(i32, u32, u32)>) {
+        self.today = today;
     }
 
     /// Switch between Bangla and English. Returns text to commit (the word
@@ -281,6 +299,7 @@ impl Engine {
         p.items.clear();
         p.selected = 0;
         p.default_selected = 0;
+        p.suggested = 0;
         p.suggester.reset();
     }
 
@@ -455,6 +474,21 @@ impl Engine {
         p.items = s.items;
         p.selected = s.selected;
         p.default_selected = s.selected;
+        p.suggested = p.items.len();
+        if let Some((y, m, d)) = self.today
+            && self.settings.suggestions
+            && DATE_WORDS.contains(&p.roman.as_str())
+        {
+            // After the words, so তারিখ stays the default.
+            for date in [
+                crate::date::gregorian_bangla(y, m, d),
+                crate::date::bangabda(y, m, d),
+            ] {
+                if !date.is_empty() && !p.items.contains(&date) {
+                    p.items.push(date);
+                }
+            }
+        }
     }
 
     fn move_selection(&mut self, delta: isize) {
@@ -474,6 +508,10 @@ impl Engine {
             return;
         }
         let p = &self.phonetic;
+        if p.selected >= p.suggested {
+            // Today's date: tomorrow it would be wrong.
+            return;
+        }
         let (Some(item), Some(default)) =
             (p.items.get(p.selected), p.items.get(p.default_selected))
         else {
@@ -704,6 +742,50 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(e.type_text("1"), "১");
+    }
+
+    #[test]
+    fn todays_date_suggestions() {
+        let mut e = Engine::default();
+        e.set_today(Some((2026, 12, 20)));
+        let type_word = |e: &mut Engine, w: &str| {
+            for c in w.chars() {
+                let (code, _) = crate::keys::key_for_us_char(c).unwrap();
+                e.process_key(&KeyInput::plain(code));
+            }
+        };
+        type_word(&mut e, "tarikh");
+        assert_eq!(e.preedit(), "তারিখ");
+        let n = e.candidates().len();
+        assert_eq!(
+            &e.candidates()[n - 2..],
+            ["২০ ডিসেম্বর ২০২৬", "৫ পৌষ ১৪৩৩ বঙ্গাব্দ"]
+        );
+        // Picking the date commits it but does not remember it.
+        assert_eq!(
+            e.commit_candidate(n - 1).as_deref(),
+            Some("৫ পৌষ ১৪৩৩ বঙ্গাব্দ")
+        );
+        assert_eq!(e.memory().get("tarikh"), None);
+
+        type_word(&mut e, "ajkertarikh");
+        assert!(e.candidates().iter().any(|c| c == "২০ ডিসেম্বর ২০২৬"));
+        e.reset();
+        // Other words, no date, or suggestions off: nothing extra.
+        type_word(&mut e, "tari");
+        assert!(!e.candidates().iter().any(|c| c.contains("২০২৬")));
+        e.reset();
+        e.set_today(None);
+        type_word(&mut e, "tarikh");
+        assert!(!e.candidates().iter().any(|c| c.contains("২০২৬")));
+        e.reset();
+        e.set_settings(EngineSettings {
+            suggestions: false,
+            ..Default::default()
+        });
+        e.set_today(Some((2026, 12, 20)));
+        type_word(&mut e, "tarikh");
+        assert_eq!(e.candidates(), ["তারিখ"]);
     }
 
     #[test]
