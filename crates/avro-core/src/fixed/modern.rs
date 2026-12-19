@@ -25,7 +25,9 @@ const DEAD_KEY_CHARS: &str = concat!(
 
 /// `IsDeadKeyChar`: only the last character of the key's text counts.
 fn is_dead_key_char(s: &str) -> bool {
-    s.chars().next_back().is_some_and(|c| DEAD_KEY_CHARS.contains(c))
+    s.chars()
+        .next_back()
+        .is_some_and(|c| DEAD_KEY_CHARS.contains(c))
 }
 
 impl FixedEngine {

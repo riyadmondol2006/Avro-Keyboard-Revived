@@ -87,7 +87,9 @@ impl ChoiceMemory {
     pub fn serialize(&self) -> String {
         let mut keys: Vec<_> = self.map.keys().collect();
         keys.sort();
-        let mut s = String::from("// Avro Phonetic Candidate Selection Options (Do not remove this line)\n");
+        let mut s = String::from(
+            "// Avro Phonetic Candidate Selection Options (Do not remove this line)\n",
+        );
         for k in keys {
             s.push_str(k);
             s.push(' ');
@@ -157,7 +159,10 @@ impl Suggester {
     }
 
     fn parser_opts(s: &EngineSettings) -> ParserOptions {
-        ParserOptions { jo_nukta: s.jo_nukta, colon_is_bisharga: s.colon_is_bisharga }
+        ParserOptions {
+            jo_nukta: s.jo_nukta,
+            colon_is_bisharga: s.colon_is_bisharga,
+        }
     }
 
     /// Build the suggestion list for the English text typed so far.
@@ -179,7 +184,11 @@ impl Suggester {
 
         let select_auto = |items: &Vec<String>| -> usize {
             if with_ac != plain {
-                let want = if settings.autocorrect { &with_ac } else { &plain };
+                let want = if settings.autocorrect {
+                    &with_ac
+                } else {
+                    &plain
+                };
                 find_escaped(items, &escape_special(want)).unwrap_or(0)
             } else {
                 0
@@ -231,23 +240,24 @@ impl Suggester {
             items.push(english.to_string());
         }
 
-        let selected = if let Some(remembered) = memory.get(&mid).filter(|_| settings.remember_choices) {
-            find_escaped(&items, &escape_special(remembered)).unwrap_or(0)
-        } else if !words.is_empty() {
-            if mid_len == 1 {
-                0
-            } else if with_ac != plain && settings.autocorrect {
-                find_escaped(&items, &escape_special(&with_ac)).unwrap_or(0)
-            } else if settings.prefer_dictionary_word {
-                dictionary_first
-                    .and_then(|d| find_escaped(&items, &escape_special(&d)))
-                    .unwrap_or(0)
+        let selected =
+            if let Some(remembered) = memory.get(&mid).filter(|_| settings.remember_choices) {
+                find_escaped(&items, &escape_special(remembered)).unwrap_or(0)
+            } else if !words.is_empty() {
+                if mid_len == 1 {
+                    0
+                } else if with_ac != plain && settings.autocorrect {
+                    find_escaped(&items, &escape_special(&with_ac)).unwrap_or(0)
+                } else if settings.prefer_dictionary_word {
+                    dictionary_first
+                        .and_then(|d| find_escaped(&items, &escape_special(&d)))
+                        .unwrap_or(0)
+                } else {
+                    find_escaped(&items, &escape_special(&plain)).unwrap_or(0)
+                }
             } else {
-                find_escaped(&items, &escape_special(&plain)).unwrap_or(0)
-            }
-        } else {
-            0
-        };
+                0
+            };
         Suggestions { items, selected }
     }
 
@@ -261,9 +271,13 @@ impl Suggester {
         let mut extra = Vec::new();
         for j in 1..len {
             let suffix_en: String = chars[j..].iter().collect::<String>().to_lowercase();
-            let Some(suffix_bn) = suffixes.get(suffix_en.as_str()) else { continue };
+            let Some(suffix_bn) = suffixes.get(suffix_en.as_str()) else {
+                continue;
+            };
             let prefix: String = chars[..j].iter().collect();
-            let Some((cached_for, results)) = self.cache.get(&j) else { continue };
+            let Some((cached_for, results)) = self.cache.get(&j) else {
+                continue;
+            };
             if *cached_for != prefix {
                 continue;
             }
@@ -351,7 +365,12 @@ mod tests {
         let ac = AutoCorrect::builtin();
         let mut mem = ChoiceMemory::default();
         let first = s.suggest("kemon", &settings, &ac, &mem);
-        let other = first.items.iter().find(|i| **i != first.items[first.selected] && i.as_str() != "kemon").unwrap().clone();
+        let other = first
+            .items
+            .iter()
+            .find(|i| **i != first.items[first.selected] && i.as_str() != "kemon")
+            .unwrap()
+            .clone();
         mem.set("kemon", &other);
         s.reset();
         let again = s.suggest("kemon", &settings, &ac, &mem);

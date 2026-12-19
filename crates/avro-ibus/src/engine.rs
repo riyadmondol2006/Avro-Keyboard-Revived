@@ -16,14 +16,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use avro_core::engine::InputMode;
-use avro_core::{fixed, Engine, KeyCode, PHONETIC_LAYOUT_ID};
+use avro_core::{Engine, KeyCode, PHONETIC_LAYOUT_ID, fixed};
 use avro_shared::config::ConfigWatcher;
-use avro_shared::{userdata, Config, UiLanguage};
+use avro_shared::{Config, UiLanguage, userdata};
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedObjectPath, Value};
-use zbus::{interface, ObjectServer};
+use zbus::{ObjectServer, interface};
 
-use crate::ibus::{self, keysym, Prop};
+use crate::ibus::{self, Prop, keysym};
 
 const PAGE_SIZE: u32 = 9;
 
@@ -44,7 +44,12 @@ impl Shared {
         let mut engine = Engine::new(watcher.config().typing.clone());
         engine.set_autocorrect(userdata::autocorrect());
         engine.set_memory(userdata::load_choices());
-        Arc::new(Mutex::new(Shared { engine, watcher, altgr_down: false, last_save: Instant::now() }))
+        Arc::new(Mutex::new(Shared {
+            engine,
+            watcher,
+            altgr_down: false,
+            last_save: Instant::now(),
+        }))
     }
 
     fn reload_if_changed(&mut self) {
@@ -101,8 +106,14 @@ async fn render(em: &SignalEmitter<'_>, v: View) {
     }
     let cursor = v.preedit.chars().count() as u32;
     let visible = !v.preedit.is_empty();
-    let mode = if visible { ibus::PREEDIT_COMMIT } else { ibus::PREEDIT_CLEAR };
-    let _ = EngineObject::update_preedit_text(em, ibus::text(&v.preedit, true), cursor, visible, mode).await;
+    let mode = if visible {
+        ibus::PREEDIT_COMMIT
+    } else {
+        ibus::PREEDIT_CLEAR
+    };
+    let _ =
+        EngineObject::update_preedit_text(em, ibus::text(&v.preedit, true), cursor, visible, mode)
+            .await;
     match &v.aux {
         Some(a) => {
             let _ = EngineObject::update_auxiliary_text(em, ibus::text(a, false), true).await;
@@ -113,7 +124,12 @@ async fn render(em: &SignalEmitter<'_>, v: View) {
     }
     match &v.table {
         Some((items, sel)) => {
-            let _ = EngineObject::update_lookup_table(em, ibus::lookup_table(items, *sel, PAGE_SIZE), true).await;
+            let _ = EngineObject::update_lookup_table(
+                em,
+                ibus::lookup_table(items, *sel, PAGE_SIZE),
+                true,
+            )
+            .await;
         }
         None => {
             let _ = EngineObject::hide_lookup_table(em).await;
@@ -128,13 +144,38 @@ fn properties(s: &Shared) -> Vec<Prop> {
     let mut mode = Prop::new(
         "mode",
         ibus::PROP_TYPE_NORMAL,
-        &if bangla_mode { t("বাংলা লেখা চালু (ইংরেজিতে যেতে চাপুন)", "Typing Bangla (click for English)") } else { t("ইংরেজি লেখা চালু (বাংলায় যেতে চাপুন)", "Typing English (click for Bangla)") },
+        &if bangla_mode {
+            t(
+                "বাংলা লেখা চালু (ইংরেজিতে যেতে চাপুন)",
+                "Typing Bangla (click for English)",
+            )
+        } else {
+            t(
+                "ইংরেজি লেখা চালু (বাংলায় যেতে চাপুন)",
+                "Typing English (click for Bangla)",
+            )
+        },
     );
-    mode.symbol = if bangla_mode { "অ".into() } else { "A".into() };
+    mode.symbol = if bangla_mode {
+        "অ".into()
+    } else {
+        "A".into()
+    };
 
     let current = s.engine.settings().layout.clone();
-    let mut layouts = Prop::new("layouts", ibus::PROP_TYPE_MENU, &t("কিবোর্ড লেআউট", "Keyboard layout"));
-    let mut phonetic = Prop::new(&format!("layout:{PHONETIC_LAYOUT_ID}"), ibus::PROP_TYPE_RADIO, &t("অভ্র ফোনেটিক (ইংরেজি অক্ষরে)", "Avro Phonetic (type in English letters)"));
+    let mut layouts = Prop::new(
+        "layouts",
+        ibus::PROP_TYPE_MENU,
+        &t("কিবোর্ড লেআউট", "Keyboard layout"),
+    );
+    let mut phonetic = Prop::new(
+        &format!("layout:{PHONETIC_LAYOUT_ID}"),
+        ibus::PROP_TYPE_RADIO,
+        &t(
+            "অভ্র ফোনেটিক (ইংরেজি অক্ষরে)",
+            "Avro Phonetic (type in English letters)",
+        ),
+    );
     phonetic.checked = current == PHONETIC_LAYOUT_ID;
     layouts.sub.push(phonetic);
     for l in fixed::builtin_layouts() {
@@ -143,15 +184,27 @@ fn properties(s: &Shared) -> Vec<Prop> {
         layouts.sub.push(p);
     }
 
-    let mut suggestions = Prop::new("suggestions", ibus::PROP_TYPE_TOGGLE, &t("শব্দের পরামর্শ দেখাও", "Show word suggestions"));
+    let mut suggestions = Prop::new(
+        "suggestions",
+        ibus::PROP_TYPE_TOGGLE,
+        &t("শব্দের পরামর্শ দেখাও", "Show word suggestions"),
+    );
     suggestions.checked = s.engine.settings().suggestions;
 
-    let settings = Prop::new("settings", ibus::PROP_TYPE_NORMAL, &t("সেটিংস ও সাহায্য…", "Settings and help…"));
+    let settings = Prop::new(
+        "settings",
+        ibus::PROP_TYPE_NORMAL,
+        &t("সেটিংস ও সাহায্য…", "Settings and help…"),
+    );
     vec![mode, layouts, suggestions, settings]
 }
 
 fn launch_settings() {
-    let candidates = ["avro-keyboard-revived", "/usr/bin/avro-keyboard-revived", "/usr/local/bin/avro-keyboard-revived"];
+    let candidates = [
+        "avro-keyboard-revived",
+        "/usr/bin/avro-keyboard-revived",
+        "/usr/local/bin/avro-keyboard-revived",
+    ];
     for c in candidates {
         if std::process::Command::new(c).spawn().is_ok() {
             return;
@@ -175,9 +228,15 @@ impl Factory {
         self.next_id += 1;
         let path = format!("/org/freedesktop/IBus/Engine/{}", self.next_id);
         log::info!("CreateEngine({engine_name}) -> {path}");
-        let obj = EngineObject { shared: self.shared.clone(), capabilities: 0, content_type: (0, 0) };
+        let obj = EngineObject {
+            shared: self.shared.clone(),
+            capabilities: 0,
+            content_type: (0, 0),
+        };
         server.at(path.as_str(), obj).await?;
-        server.at(path.as_str(), Service { path: path.clone() }).await?;
+        server
+            .at(path.as_str(), Service { path: path.clone() })
+            .await?;
         OwnedObjectPath::try_from(path).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
     }
 }
@@ -287,7 +346,8 @@ fn matches_shortcut(spec: &str, keyval: u32, state: u32) -> bool {
     if let Some(n) = k.strip_prefix('f').and_then(|n| n.parse::<u32>().ok()) {
         return (1..=12).contains(&n) && keyval == keysym::F1 + n - 1;
     }
-    k.chars().count() == 1 && char::from_u32(keyval).map(|c| c.to_ascii_lowercase().to_string()) == Some(k)
+    k.chars().count() == 1
+        && char::from_u32(keyval).map(|c| c.to_ascii_lowercase().to_string()) == Some(k)
 }
 
 #[interface(name = "org.freedesktop.IBus.Engine")]
@@ -317,7 +377,12 @@ impl EngineObject {
         self.capabilities = caps;
     }
 
-    async fn property_activate(&self, name: &str, state: u32, #[zbus(signal_emitter)] em: SignalEmitter<'_>) {
+    async fn property_activate(
+        &self,
+        name: &str,
+        state: u32,
+        #[zbus(signal_emitter)] em: SignalEmitter<'_>,
+    ) {
         log::info!("PropertyActivate {name} {state}");
         let mut view = None;
         {
@@ -356,7 +421,13 @@ impl EngineObject {
 
     async fn property_hide(&self, _name: &str) {}
 
-    async fn candidate_clicked(&self, index: u32, _button: u32, _state: u32, #[zbus(signal_emitter)] em: SignalEmitter<'_>) {
+    async fn candidate_clicked(
+        &self,
+        index: u32,
+        _button: u32,
+        _state: u32,
+        #[zbus(signal_emitter)] em: SignalEmitter<'_>,
+    ) {
         let view = {
             let mut s = lock(&self.shared);
             let page_start = (s.engine.selected() as u32 / PAGE_SIZE) * PAGE_SIZE;
@@ -375,7 +446,12 @@ impl EngineObject {
         let _ = Self::register_properties(&em, props).await;
     }
 
-    async fn focus_in_id(&self, _object_path: &str, _client: &str, #[zbus(signal_emitter)] em: SignalEmitter<'_>) {
+    async fn focus_in_id(
+        &self,
+        _object_path: &str,
+        _client: &str,
+        #[zbus(signal_emitter)] em: SignalEmitter<'_>,
+    ) {
         self.focus_in(em).await;
     }
 
@@ -383,7 +459,11 @@ impl EngineObject {
         self.drop_composition(&em).await;
     }
 
-    async fn focus_out_id(&self, _object_path: &str, #[zbus(signal_emitter)] em: SignalEmitter<'_>) {
+    async fn focus_out_id(
+        &self,
+        _object_path: &str,
+        #[zbus(signal_emitter)] em: SignalEmitter<'_>,
+    ) {
         self.drop_composition(&em).await;
     }
 
@@ -446,16 +526,30 @@ impl EngineObject {
     async fn commit_text(em: &SignalEmitter<'_>, text: Value<'_>) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn update_preedit_text(em: &SignalEmitter<'_>, text: Value<'_>, cursor_pos: u32, visible: bool, mode: u32) -> zbus::Result<()>;
+    async fn update_preedit_text(
+        em: &SignalEmitter<'_>,
+        text: Value<'_>,
+        cursor_pos: u32,
+        visible: bool,
+        mode: u32,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn update_auxiliary_text(em: &SignalEmitter<'_>, text: Value<'_>, visible: bool) -> zbus::Result<()>;
+    async fn update_auxiliary_text(
+        em: &SignalEmitter<'_>,
+        text: Value<'_>,
+        visible: bool,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn hide_auxiliary_text(em: &SignalEmitter<'_>) -> zbus::Result<()>;
 
     #[zbus(signal)]
-    async fn update_lookup_table(em: &SignalEmitter<'_>, table: Value<'_>, visible: bool) -> zbus::Result<()>;
+    async fn update_lookup_table(
+        em: &SignalEmitter<'_>,
+        table: Value<'_>,
+        visible: bool,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn hide_lookup_table(em: &SignalEmitter<'_>) -> zbus::Result<()>;
@@ -489,7 +583,11 @@ mod tests {
 
     #[test]
     fn shortcut_matching() {
-        assert!(matches_shortcut("Ctrl+Space", keysym::SPACE, ibus::CONTROL_MASK));
+        assert!(matches_shortcut(
+            "Ctrl+Space",
+            keysym::SPACE,
+            ibus::CONTROL_MASK
+        ));
         assert!(!matches_shortcut("Ctrl+Space", keysym::SPACE, 0));
         assert!(matches_shortcut("F12", keysym::F1 + 11, 0));
         assert!(!matches_shortcut("F12", keysym::F1 + 11, ibus::SHIFT_MASK));

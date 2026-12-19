@@ -39,22 +39,65 @@ pub fn modifiers(fixed_layout: bool) -> Modifiers {
 pub fn key_input(wparam: WPARAM, lparam: LPARAM, fixed_layout: bool) -> KeyInput {
     let vk = VIRTUAL_KEY(wparam.0 as u16);
     let extended = (lparam.0 >> 24) & 1 == 1;
-    KeyInput { code: key_code(vk, extended), mods: modifiers(fixed_layout) }
+    KeyInput {
+        code: key_code(vk, extended),
+        mods: modifiers(fixed_layout),
+    }
 }
 
 pub fn key_code(vk: VIRTUAL_KEY, extended: bool) -> KeyCode {
     use KeyCode as K;
     const LETTERS: [KeyCode; 26] = [
-        K::A, K::B, K::C, K::D, K::E, K::F, K::G, K::H, K::I, K::J, K::K, K::L, K::M,
-        K::N, K::O, K::P, K::Q, K::R, K::S, K::T, K::U, K::V, K::W, K::X, K::Y, K::Z,
+        K::A,
+        K::B,
+        K::C,
+        K::D,
+        K::E,
+        K::F,
+        K::G,
+        K::H,
+        K::I,
+        K::J,
+        K::K,
+        K::L,
+        K::M,
+        K::N,
+        K::O,
+        K::P,
+        K::Q,
+        K::R,
+        K::S,
+        K::T,
+        K::U,
+        K::V,
+        K::W,
+        K::X,
+        K::Y,
+        K::Z,
     ];
     const DIGITS: [KeyCode; 10] = [
-        K::Digit0, K::Digit1, K::Digit2, K::Digit3, K::Digit4,
-        K::Digit5, K::Digit6, K::Digit7, K::Digit8, K::Digit9,
+        K::Digit0,
+        K::Digit1,
+        K::Digit2,
+        K::Digit3,
+        K::Digit4,
+        K::Digit5,
+        K::Digit6,
+        K::Digit7,
+        K::Digit8,
+        K::Digit9,
     ];
     const PAD: [KeyCode; 10] = [
-        K::Numpad0, K::Numpad1, K::Numpad2, K::Numpad3, K::Numpad4,
-        K::Numpad5, K::Numpad6, K::Numpad7, K::Numpad8, K::Numpad9,
+        K::Numpad0,
+        K::Numpad1,
+        K::Numpad2,
+        K::Numpad3,
+        K::Numpad4,
+        K::Numpad5,
+        K::Numpad6,
+        K::Numpad7,
+        K::Numpad8,
+        K::Numpad9,
     ];
     let v = vk.0;
     match v {
@@ -80,7 +123,11 @@ pub fn key_code(vk: VIRTUAL_KEY, extended: bool) -> KeyCode {
             VK_DIVIDE => K::NumpadDivide,
             VK_SPACE => K::Space,
             VK_RETURN => {
-                if extended { K::NumpadEnter } else { K::Enter }
+                if extended {
+                    K::NumpadEnter
+                } else {
+                    K::Enter
+                }
             }
             VK_TAB => K::Tab,
             VK_BACK => K::Backspace,
@@ -118,10 +165,11 @@ pub fn parse_shortcut(spec: &str) -> Option<(u32, u32)> {
             "space" => vk = Some(VK_SPACE.0 as u32),
             _ => {
                 if let Some(n) = p.strip_prefix('f').and_then(|n| n.parse::<u32>().ok())
-                    && (1..=24).contains(&n) {
-                        vk = Some(VK_F1.0 as u32 + n - 1);
-                        continue;
-                    }
+                    && (1..=24).contains(&n)
+                {
+                    vk = Some(VK_F1.0 as u32 + n - 1);
+                    continue;
+                }
                 let c = p.chars().next()?;
                 if p.chars().count() == 1 && c.is_ascii_alphanumeric() {
                     vk = Some(c.to_ascii_uppercase() as u32);

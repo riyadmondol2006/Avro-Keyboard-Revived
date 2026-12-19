@@ -2,8 +2,10 @@
 
 use std::cell::RefCell;
 
-use windows::Win32::UI::TextServices::{ITfContext, ITfEditSession, ITfEditSession_Impl, TF_CONTEXT_EDIT_CONTEXT_FLAGS};
-use windows_core::{implement, HRESULT};
+use windows::Win32::UI::TextServices::{
+    ITfContext, ITfEditSession, ITfEditSession_Impl, TF_CONTEXT_EDIT_CONTEXT_FLAGS,
+};
+use windows_core::{HRESULT, implement};
 
 use crate::util::guard;
 
@@ -34,6 +36,9 @@ pub fn request(
     flags: TF_CONTEXT_EDIT_CONTEXT_FLAGS,
     job: impl FnOnce(u32) -> windows_core::Result<()> + 'static,
 ) -> windows_core::Result<HRESULT> {
-    let session: ITfEditSession = EditSession { job: RefCell::new(Some(Box::new(job))) }.into();
+    let session: ITfEditSession = EditSession {
+        job: RefCell::new(Some(Box::new(job))),
+    }
+    .into();
     unsafe { context.RequestEditSession(client_id, &session, flags) }
 }

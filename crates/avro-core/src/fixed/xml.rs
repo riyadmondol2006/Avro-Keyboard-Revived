@@ -13,7 +13,10 @@ pub(super) struct Element {
 
 impl Element {
     fn new(name: &str) -> Self {
-        Self { name: name.to_string(), ..Default::default() }
+        Self {
+            name: name.to_string(),
+            ..Default::default()
+        }
     }
 
     /// First child element called `name`.
@@ -46,7 +49,11 @@ pub(super) fn parse(src: &str) -> Result<Element, String> {
     let mut stack: Vec<Element> = Vec::new();
     let mut root: Option<Element> = None;
 
-    fn attach(stack: &mut [Element], root: &mut Option<Element>, el: Element) -> Result<(), String> {
+    fn attach(
+        stack: &mut [Element],
+        root: &mut Option<Element>,
+        el: Element,
+    ) -> Result<(), String> {
         if let Some(parent) = stack.last_mut() {
             parent.children.push(el);
         } else if root.is_none() {
@@ -58,7 +65,9 @@ pub(super) fn parse(src: &str) -> Result<Element, String> {
     }
 
     fn skip_past<'a>(s: &'a str, end: &str) -> Result<&'a str, String> {
-        s.find(end).map(|i| &s[i + end.len()..]).ok_or_else(|| format!("missing `{end}`"))
+        s.find(end)
+            .map(|i| &s[i + end.len()..])
+            .ok_or_else(|| format!("missing `{end}`"))
     }
 
     while !rest.is_empty() {
@@ -78,7 +87,9 @@ pub(super) fn parse(src: &str) -> Result<Element, String> {
         } else if let Some(r) = rest.strip_prefix("</") {
             let end = r.find('>').ok_or("unterminated closing tag")?;
             let name = r[..end].trim();
-            let el = stack.pop().ok_or_else(|| format!("unexpected `</{name}>`"))?;
+            let el = stack
+                .pop()
+                .ok_or_else(|| format!("unexpected `</{name}>`"))?;
             if el.name != name {
                 return Err(format!("`<{}>` closed by `</{name}>`", el.name));
             }
@@ -90,7 +101,10 @@ pub(super) fn parse(src: &str) -> Result<Element, String> {
                 Some(i) => (i, true),
                 None => (&r[..end], false),
             };
-            let name = inner.split(|c: char| c.is_whitespace()).next().unwrap_or("");
+            let name = inner
+                .split(|c: char| c.is_whitespace())
+                .next()
+                .unwrap_or("");
             if name.is_empty() {
                 return Err("tag without a name".into());
             }
@@ -208,6 +222,9 @@ mod tests {
     fn decodes_entities() {
         assert_eq!(decode_entities("&apos;&quot;&lt;&gt;&amp;"), "'\"<>&");
         assert_eq!(decode_entities("&#2453;&#x9BE;"), "কা");
-        assert_eq!(decode_entities("a & b &nbsp; &#xZZ;"), "a & b &nbsp; &#xZZ;");
+        assert_eq!(
+            decode_entities("a & b &nbsp; &#xZZ;"),
+            "a & b &nbsp; &#xZZ;"
+        );
     }
 }

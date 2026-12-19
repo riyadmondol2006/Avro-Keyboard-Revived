@@ -23,5 +23,10 @@ semver = "1"
 sha2 = "0.10"
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 base64 = "0.22"
-ureq = { version = "3", default-features = false, features = ["rustls", "gzip", "json"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 # --- user interface (settings window) ---
+
+[target.'cfg(windows)'.dependencies]
+avro-tsf = { path = "../avro-tsf" }
+

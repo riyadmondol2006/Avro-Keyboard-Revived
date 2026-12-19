@@ -31,14 +31,26 @@ fn tables() -> &'static HashMap<&'static str, Table> {
         for line in DICTIONARY.split_inclusive('\n') {
             if let Some(name) = line.strip_prefix('@') {
                 if let Some((n, start)) = current.take() {
-                    map.insert(n, Table { name: n, words: &DICTIONARY[start..offset] });
+                    map.insert(
+                        n,
+                        Table {
+                            name: n,
+                            words: &DICTIONARY[start..offset],
+                        },
+                    );
                 }
                 current = Some((name.trim_end(), offset + line.len()));
             }
             offset += line.len();
         }
         if let Some((n, start)) = current {
-            map.insert(n, Table { name: n, words: &DICTIONARY[start..] });
+            map.insert(
+                n,
+                Table {
+                    name: n,
+                    words: &DICTIONARY[start..],
+                },
+            );
         }
         map
     })
@@ -126,7 +138,9 @@ pub fn search(english: &str, pattern: &str) -> Vec<String> {
 
 /// Is `word` in the dictionary (any table)?
 pub fn contains(word: &str) -> bool {
-    tables().values().any(|t| t.words.lines().any(|w| w == word))
+    tables()
+        .values()
+        .any(|t| t.words.lines().any(|w| w == word))
 }
 
 /// Total number of words in the built-in dictionary.

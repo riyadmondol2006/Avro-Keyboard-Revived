@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use windows::Win32::Foundation::{E_INVALIDARG, POINT, RECT};
 use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows_core::{implement, w, Interface, Ref, BSTR, GUID, PCWSTR};
+use windows_core::{BSTR, GUID, Interface, PCWSTR, Ref, implement, w};
 
 use crate::guids::CLSID_TEXT_SERVICE;
 use crate::util::{guard, wide_z};
@@ -32,14 +32,20 @@ pub struct LangBarButton {
 
 const SINK_COOKIE: u32 = 0x4156_524f; // "AVRO"
 const CONNECT_E_NOCONNECTION: windows_core::HRESULT = windows_core::HRESULT(0x8004_0200_u32 as i32);
-const CONNECT_E_CANNOTCONNECT: windows_core::HRESULT = windows_core::HRESULT(0x8004_0202_u32 as i32);
+const CONNECT_E_CANNOTCONNECT: windows_core::HRESULT =
+    windows_core::HRESULT(0x8004_0202_u32 as i32);
 
 impl LangBarButton {
     /// # Safety
     /// `host` must outlive the button (the text service removes the button
     /// in `Deactivate` before it is dropped).
     pub unsafe fn new(host: *const dyn ButtonHost, bangla: bool, ui_bangla: bool) -> Self {
-        Self { host, sink: RefCell::new(None), bangla: Cell::new(bangla), ui_bangla: Cell::new(ui_bangla) }
+        Self {
+            host,
+            sink: RefCell::new(None),
+            bangla: Cell::new(bangla),
+            ui_bangla: Cell::new(ui_bangla),
+        }
     }
 
     pub fn set_state(&self, bangla: bool, ui_bangla: bool) {
@@ -102,7 +108,12 @@ impl ITfLangBarItem_Impl for LangBarButton_Impl {
 }
 
 impl ITfLangBarItemButton_Impl for LangBarButton_Impl {
-    fn OnClick(&self, click: TfLBIClick, pt: &POINT, _area: *const RECT) -> windows_core::Result<()> {
+    fn OnClick(
+        &self,
+        click: TfLBIClick,
+        pt: &POINT,
+        _area: *const RECT,
+    ) -> windows_core::Result<()> {
         guard("LangBar OnClick", || {
             if click == TF_LBI_CLK_LEFT {
                 self.host().toggle_mode();
@@ -122,7 +133,11 @@ impl ITfLangBarItemButton_Impl for LangBarButton_Impl {
     }
 
     fn GetIcon(&self) -> windows_core::Result<HICON> {
-        let id = if self.bangla.get() { ICON_BANGLA } else { ICON_ENGLISH };
+        let id = if self.bangla.get() {
+            ICON_BANGLA
+        } else {
+            ICON_ENGLISH
+        };
         unsafe {
             let size = GetSystemMetrics(SM_CXSMICON);
             let h = LoadImageW(
@@ -153,7 +168,11 @@ impl LangBarButton_Impl {
             (true, false) => "Switch to English",
             (false, false) => "Switch to Bangla",
         };
-        let settings = if bn { "সেটিংস ও সাহায্য…" } else { "Settings and help…" };
+        let settings = if bn {
+            "সেটিংস ও সাহায্য…"
+        } else {
+            "Settings and help…"
+        };
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
             let t = wide_z(toggle);
@@ -161,7 +180,15 @@ impl LangBarButton_Impl {
             let _ = AppendMenuW(menu, MF_STRING, ID_TOGGLE, PCWSTR(t.as_ptr()));
             let _ = AppendMenuW(menu, MF_STRING, ID_SETTINGS, PCWSTR(s.as_ptr()));
             let hwnd = GetForegroundWindow();
-            let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), hwnd, None);
+            let cmd = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                pt.x,
+                pt.y,
+                Some(0),
+                hwnd,
+                None,
+            );
             let _ = DestroyMenu(menu);
             match cmd.0 as usize {
                 ID_TOGGLE => self.host().toggle_mode(),
@@ -174,7 +201,11 @@ impl LangBarButton_Impl {
 }
 
 impl ITfSource_Impl for LangBarButton_Impl {
-    fn AdviseSink(&self, riid: *const GUID, punk: Ref<windows_core::IUnknown>) -> windows_core::Result<u32> {
+    fn AdviseSink(
+        &self,
+        riid: *const GUID,
+        punk: Ref<windows_core::IUnknown>,
+    ) -> windows_core::Result<u32> {
         unsafe {
             if riid.is_null() || *riid != ITfLangBarItemSink::IID {
                 return Err(CONNECT_E_CANNOTCONNECT.into());

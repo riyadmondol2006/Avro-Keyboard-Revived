@@ -258,12 +258,20 @@ fn string(v: &[char]) -> String {
 
 /// `ReplaceStr` with single characters.
 fn replace_char(s: String, from: char, to: &str) -> String {
-    if s.contains(from) { s.replace(from, to) } else { s }
+    if s.contains(from) {
+        s.replace(from, to)
+    } else {
+        s
+    }
 }
 
 /// `ReplaceStr`.
 fn replace_str(s: String, from: &str, to: &str) -> String {
-    if s.contains(from) { s.replace(from, to) } else { s }
+    if s.contains(from) {
+        s.replace(from, to)
+    } else {
+        s
+    }
 }
 
 /// `MidStr(s, start, count)` (1-based; like Delphi's `Copy`, a start below 1
@@ -283,7 +291,9 @@ fn mid_is(v: &[char], start: isize, pat: &str) -> bool {
 
 /// `Pos`: 1-based index of the first `pat` in `v`.
 fn pos(v: &[char], pat: &[char]) -> Option<isize> {
-    v.windows(pat.len()).position(|w| w == pat).map(|i| i as isize + 1)
+    v.windows(pat.len())
+        .position(|w| w == pat)
+        .map(|i| i as isize + 1)
 }
 
 /// `WideStuffString(v, start, len, sub)`: replace `len` characters at the
@@ -341,7 +351,9 @@ fn denormalize(s: &str) -> String {
 /// `ReArrangeKars`: split o-kar/ou-kar and move e-kar, i-kar and oi-kar in
 /// front of their consonant (cluster).
 fn rearrange_kars(s: &str) -> String {
-    let s = s.replace(B_OKAR, &format!("{B_EKAR}{B_AAKAR}")).replace(B_OUKAR, &format!("{B_EKAR}{B_LENGTH_MARK}"));
+    let s = s
+        .replace(B_OKAR, &format!("{B_EKAR}{B_AAKAR}"))
+        .replace(B_OUKAR, &format!("{B_EKAR}{B_LENGTH_MARK}"));
     let v = chars(&s);
     // Built back to front, like the original prepends to `wSTmp`.
     let mut rev: Vec<char> = Vec::with_capacity(v.len());
@@ -397,7 +409,11 @@ fn rearrange_reph(s: String) -> String {
     let mut i = 0;
     while i < n {
         let c = v[i];
-        let movable = i + 2 < n && v[i] == B_R && v[i + 1] == B_HASANTA && v[i + 2] != ZWJ && v[i + 2] != ZWNJ;
+        let movable = i + 2 < n
+            && v[i] == B_R
+            && v[i + 1] == B_HASANTA
+            && v[i + 2] != ZWJ
+            && v[i + 2] != ZWNJ;
         if movable {
             pending = true;
             i += 1;
@@ -475,22 +491,39 @@ fn replace_each(s: String, kar: char, mut pick: impl FnMut(&[char], isize) -> ch
 
 /// Character before the 1-based index `i`, if any.
 fn before(v: &[char], i: isize) -> Option<char> {
-    if i >= 2 { Some(v[(i - 2) as usize]) } else { None }
+    if i >= 2 {
+        Some(v[(i - 2) as usize])
+    } else {
+        None
+    }
 }
 
 /// `ReplaceKarsVowels`.
 fn replace_kars_vowels(s: String) -> String {
-    let word_start = |v: &[char], i: isize| matches!(before(v, i), None | Some(' ' | '\r' | '\n' | '\t'));
-    let s = replace_each(s, B_EKAR, |v, i| if word_start(v, i) { A_EKAR1 } else { A_EKAR2 });
-    let s = replace_each(s, B_OIKAR, |v, i| if word_start(v, i) { A_OIKAR1 } else { A_OIKAR2 });
+    let word_start =
+        |v: &[char], i: isize| matches!(before(v, i), None | Some(' ' | '\r' | '\n' | '\t'));
+    let s = replace_each(
+        s,
+        B_EKAR,
+        |v, i| if word_start(v, i) { A_EKAR1 } else { A_EKAR2 },
+    );
+    let s = replace_each(s, B_OIKAR, |v, i| {
+        if word_start(v, i) { A_OIKAR1 } else { A_OIKAR2 }
+    });
 
     // U-kar.
     let s = replace_str(s, &format!("{B_G}{B_UKAR}"), &A_G_UKAR.to_string());
     let s = replace_str(s, &format!("{B_SH}{B_UKAR}"), &A_SH_UKAR.to_string());
     let s = replace_str(s, &format!("{B_H}{B_UKAR}"), &A_H_UKAR.to_string());
-    let s = replace_str(s, &format!("{B_HASANTA}{B_T}{B_UKAR}"), &format!("{B_HASANTA}{A_T_UKAR_2H}"));
+    let s = replace_str(
+        s,
+        &format!("{B_HASANTA}{B_T}{B_UKAR}"),
+        &format!("{B_HASANTA}{A_T_UKAR_2H}"),
+    );
     let s = replace_each(s, B_UKAR, |v, i| {
-        let Some(prev) = before(v, i) else { return A_UKAR1 };
+        let Some(prev) = before(v, i) else {
+            return A_UKAR1;
+        };
         if baseline_right(prev) {
             let mut r = match hanging_u(v, i, prev) {
                 Some(true) => A_UKAR4,
@@ -509,7 +542,9 @@ fn replace_kars_vowels(s: String) -> String {
 
     // Uu-kar.
     let s = replace_each(s, B_UUKAR, |v, i| {
-        let Some(prev) = before(v, i) else { return A_UUKAR1 };
+        let Some(prev) = before(v, i) else {
+            return A_UUKAR1;
+        };
         if baseline_right(prev) {
             match hanging_u(v, i, prev) {
                 Some(true) => A_UUKAR3,
@@ -549,8 +584,18 @@ fn convert_rfola_zfola_hasanta(s: String) -> String {
         let hasanta_before = mid(&v, i - 2, 1) == [B_HASANTA];
         match prev {
             Some(B_P | B_G) => stuff(&mut v, i, 2, A_RFOLA_3),
-            Some(B_BH) => stuff(&mut v, i - 1, 3, if hasanta_before { A_BH_R_2H } else { A_BH_R }),
-            Some(B_K) => stuff(&mut v, i - 1, 3, if hasanta_before { A_K_R_2H } else { A_K_R }),
+            Some(B_BH) => stuff(
+                &mut v,
+                i - 1,
+                3,
+                if hasanta_before { A_BH_R_2H } else { A_BH_R },
+            ),
+            Some(B_K) => stuff(
+                &mut v,
+                i - 1,
+                3,
+                if hasanta_before { A_K_R_2H } else { A_K_R },
+            ),
             Some(B_T) => {
                 if !hasanta_before {
                     stuff(&mut v, i - 1, 3, A_T_R);
@@ -577,15 +622,39 @@ fn replace_full_forms(mut s: String) -> String {
 
 /// `FirstHalfForms`: the left part of some conjuncts.
 fn first_half_forms(s: String) -> String {
-    let s = replace_str(s, &format!("{B_M}{B_HASANTA}"), &format!("{A_M_1H}{B_HASANTA}"));
-    let s = replace_str(s, &format!("{B_SS}{B_HASANTA}"), &format!("{A_SS_1H}{B_HASANTA}"));
-    let s = replace_str(s, &format!("{B_C}{B_HASANTA}"), &format!("{A_C_1H}{B_HASANTA}"));
-    let s = replace_str(s, &format!("{B_NGA}{B_HASANTA}"), &format!("{A_NGA_1H}{B_HASANTA}"));
-    let s = replace_str(s, &format!("{B_S}{B_HASANTA}"), &format!("{A_S_1H_1}{B_HASANTA}"));
+    let s = replace_str(
+        s,
+        &format!("{B_M}{B_HASANTA}"),
+        &format!("{A_M_1H}{B_HASANTA}"),
+    );
+    let s = replace_str(
+        s,
+        &format!("{B_SS}{B_HASANTA}"),
+        &format!("{A_SS_1H}{B_HASANTA}"),
+    );
+    let s = replace_str(
+        s,
+        &format!("{B_C}{B_HASANTA}"),
+        &format!("{A_C_1H}{B_HASANTA}"),
+    );
+    let s = replace_str(
+        s,
+        &format!("{B_NGA}{B_HASANTA}"),
+        &format!("{A_NGA_1H}{B_HASANTA}"),
+    );
+    let s = replace_str(
+        s,
+        &format!("{B_S}{B_HASANTA}"),
+        &format!("{A_S_1H_1}{B_HASANTA}"),
+    );
 
     let mut v = chars(&s);
     while let Some(i) = pos(&v, &[B_D, B_HASANTA]) {
-        v[(i - 1) as usize] = if mid(&v, i + 2, 1) == [B_G] { A_D_1H_1 } else { A_D_1H_2 };
+        v[(i - 1) as usize] = if mid(&v, i + 2, 1) == [B_G] {
+            A_D_1H_1
+        } else {
+            A_D_1H_2
+        };
     }
     while let Some(i) = pos(&v, &[B_N, B_HASANTA]) {
         v[(i - 1) as usize] = match mid(&v, i + 2, 1) {
@@ -608,7 +677,9 @@ fn second_half_forms(s: String) -> String {
     // Ba-phala.
     while let Some(i) = pos(&v, &[B_HASANTA, B_B]) {
         let sub = match mid(&v, i - 1, 1) {
-            [B_S | B_SS | B_M | B_N | B_D | A_M_1H | A_SS_1H | A_S_1H_1 | A_N_1H_1 | A_D_1H_2] => A_B_2H_1,
+            [B_S | B_SS | B_M | B_N | B_D | A_M_1H | A_SS_1H | A_S_1H_1 | A_N_1H_1 | A_D_1H_2] => {
+                A_B_2H_1
+            }
             [B_DH | B_B | B_H] => A_B_2H_4,
             [B_SH | B_G | B_P] => A_B_2H_3,
             _ => A_B_2H_2,

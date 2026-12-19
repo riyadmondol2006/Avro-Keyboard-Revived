@@ -26,8 +26,8 @@ mod linux {
     use std::process::Command;
 
     use avro_shared::{APP_NAME, HOMEPAGE, VERSION};
-    use zbus::blocking::connection::Builder;
     use zbus::blocking::MessageIterator;
+    use zbus::blocking::connection::Builder;
     use zbus::zvariant::Value;
 
     use crate::engine::{Factory, Shared};
@@ -80,9 +80,10 @@ mod linux {
     /// Find the address of the running ibus-daemon.
     fn ibus_address() -> Option<String> {
         if let Some(a) = std::env::var_os("IBUS_ADDRESS").and_then(|a| a.into_string().ok())
-            && !a.is_empty() {
-                return Some(a);
-            }
+            && !a.is_empty()
+        {
+            return Some(a);
+        }
         if let Ok(out) = Command::new("ibus").arg("address").output() {
             let a = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if out.status.success() && a.starts_with("unix:") {
@@ -97,7 +98,9 @@ mod linux {
         let mut files: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().collect();
         files.sort_by_key(|f| f.metadata().and_then(|m| m.modified()).ok());
         let text = std::fs::read_to_string(files.last()?.path()).ok()?;
-        text.lines().find_map(|l| l.strip_prefix("IBUS_ADDRESS=")).map(str::to_string)
+        text.lines()
+            .find_map(|l| l.strip_prefix("IBUS_ADDRESS="))
+            .map(str::to_string)
     }
 
     pub fn main() {
@@ -112,12 +115,20 @@ mod linux {
                 .position(|a| a == "--exec")
                 .and_then(|i| args.get(i + 1).cloned())
                 .unwrap_or_else(exec_path);
-            print!("{}", component_xml(&exec, "/usr/share/icons/hicolor/scalable/apps/avro-keyboard-revived.svg"));
+            print!(
+                "{}",
+                component_xml(
+                    &exec,
+                    "/usr/share/icons/hicolor/scalable/apps/avro-keyboard-revived.svg"
+                )
+            );
             return;
         }
         avro_shared::logging::init("ibus-engine");
         let launched_by_ibus = args.iter().any(|a| a == "--ibus" || a == "-i");
-        log::info!("starting {APP_NAME} IBus engine {VERSION} (launched by ibus: {launched_by_ibus})");
+        log::info!(
+            "starting {APP_NAME} IBus engine {VERSION} (launched by ibus: {launched_by_ibus})"
+        );
         std::panic::set_hook(Box::new(|info| {
             log::error!("panic: {info}");
             eprintln!("panic: {info}");
@@ -155,7 +166,9 @@ mod linux {
                 log::error!("RegisterComponent failed: {e}");
                 eprintln!("RegisterComponent failed: {e}");
             } else {
-                eprintln!("Registered '{ENGINE_NAME}' with IBus. Select it with: ibus engine {ENGINE_NAME}");
+                eprintln!(
+                    "Registered '{ENGINE_NAME}' with IBus. Select it with: ibus engine {ENGINE_NAME}"
+                );
             }
         }
 

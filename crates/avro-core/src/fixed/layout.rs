@@ -93,11 +93,13 @@ fn key_class(code: KeyCode) -> Option<KeyClass> {
         // digits -- and COMMA/MINUS/PERIOD/PLUS, which never contain "OEM" --
         // fall through to the alpha-key branch and honour Caps Lock. We keep
         // that observable behaviour.
-        A | B | C | D | E | F | G | H | I | J | K | L | M | N | O | P | Q | R | S | T | U | V | W | X | Y | Z
-        | Digit0 | Digit1 | Digit2 | Digit3 | Digit4 | Digit5 | Digit6 | Digit7 | Digit8 | Digit9 | Comma | Minus
-        | Period | Equal => KeyClass::Main,
-        Numpad0 | Numpad1 | Numpad2 | Numpad3 | Numpad4 | Numpad5 | Numpad6 | Numpad7 | Numpad8 | Numpad9
-        | NumpadAdd | NumpadDecimal | NumpadDivide | NumpadMultiply | NumpadSubtract => KeyClass::Numpad,
+        A | B | C | D | E | F | G | H | I | J | K | L | M | N | O | P | Q | R | S | T | U | V
+        | W | X | Y | Z | Digit0 | Digit1 | Digit2 | Digit3 | Digit4 | Digit5 | Digit6 | Digit7
+        | Digit8 | Digit9 | Comma | Minus | Period | Equal => KeyClass::Main,
+        Numpad0 | Numpad1 | Numpad2 | Numpad3 | Numpad4 | Numpad5 | Numpad6 | Numpad7 | Numpad8
+        | Numpad9 | NumpadAdd | NumpadDecimal | NumpadDivide | NumpadMultiply | NumpadSubtract => {
+            KeyClass::Numpad
+        }
         _ => return None,
     })
 }
@@ -135,14 +137,22 @@ impl FixedLayout {
     /// Parse an `.avrolayout` XML file (Avro Keyboard 5 format).
     pub fn parse_avrolayout(id: &str, xml: &str) -> Result<FixedLayout, String> {
         let root = xml::parse(xml)?;
-        let version = root.child("AvroKeyboardVersion").map(|e| e.value()).unwrap_or_default();
+        let version = root
+            .child("AvroKeyboardVersion")
+            .map(|e| e.value())
+            .unwrap_or_default();
         if version.trim() != "5" {
             // The original converts older formats with TSkinLayoutConverter
             // first; those files are not supported here.
-            return Err(format!("not an Avro Keyboard 5 layout (AvroKeyboardVersion {:?})", version.trim()));
+            return Err(format!(
+                "not an Avro Keyboard 5 layout (AvroKeyboardVersion {:?})",
+                version.trim()
+            ));
         }
         let meta = |tag: &str| {
-            root.child(tag).map(|e| xml::decode_entities(&e.value()).trim().to_string()).unwrap_or_default()
+            root.child(tag)
+                .map(|e| xml::decode_entities(&e.value()).trim().to_string())
+                .unwrap_or_default()
         };
         let mut layout = FixedLayout {
             id: id.to_string(),
@@ -188,7 +198,9 @@ impl FixedLayout {
     /// Returns false for names this program does not know.
     fn insert_named(&mut self, name: &str, value: String) -> bool {
         let slot = if let Some(rest) = name.strip_prefix("Key_") {
-            let Some((key, level)) = rest.rsplit_once('_') else { return false };
+            let Some((key, level)) = rest.rsplit_once('_') else {
+                return false;
+            };
             let code = KEY_NAMES.iter().find(|(_, n)| *n == key).map(|(c, _)| *c);
             match (code, KeyLevel::from_suffix(level)) {
                 (Some(c), Some(l)) => (c, l),
@@ -214,7 +226,9 @@ impl FixedLayout {
         if key_class(code)? == KeyClass::Numpad && (shift || altgr) {
             return None;
         }
-        self.keys.get(&(code, KeyLevel::new(shift, altgr))).map(String::as_str)
+        self.keys
+            .get(&(code, KeyLevel::new(shift, altgr)))
+            .map(String::as_str)
     }
 
     /// The text a key press types, deciding the level exactly like the
@@ -240,7 +254,9 @@ impl FixedLayout {
 
     /// All mappings of the layout (e.g. for an on-screen layout viewer).
     pub fn mappings(&self) -> impl Iterator<Item = (KeyCode, KeyLevel, &str)> {
-        self.keys.iter().map(|(&(code, level), text)| (code, level, text.as_str()))
+        self.keys
+            .iter()
+            .map(|(&(code, level), text)| (code, level, text.as_str()))
     }
 }
 
@@ -285,18 +301,38 @@ mod tests {
     }
 
     fn input(code: KeyCode, shift: bool, caps_lock: bool, altgr: bool) -> KeyInput {
-        KeyInput::new(code, Modifiers { shift, caps_lock, altgr, ..Default::default() })
+        KeyInput::new(
+            code,
+            Modifiers {
+                shift,
+                caps_lock,
+                altgr,
+                ..Default::default()
+            },
+        )
     }
 
     #[test]
     fn builtin_layouts_load() {
         let ids: Vec<String> = builtin_layouts().iter().map(|l| l.id.clone()).collect();
-        assert_eq!(ids, ["avro-easy", "bornona", "munir-optima", "national-jatiya", "probhat"]);
+        assert_eq!(
+            ids,
+            [
+                "avro-easy",
+                "bornona",
+                "munir-optima",
+                "national-jatiya",
+                "probhat"
+            ]
+        );
         let n = builtin_layout("national-jatiya").unwrap();
         assert_eq!(n.name, "National (Jatiya)");
         assert_eq!(n.developer, "Bangladesh Computer Council (BCC)");
         let b = builtin_layout("bornona").unwrap();
-        assert!(b.comment.starts_with("The original layout was designed by 'The Safeworks'"));
+        assert!(
+            b.comment
+                .starts_with("The original layout was designed by 'The Safeworks'")
+        );
         assert!(builtin_layout("nope").is_none());
     }
 
@@ -323,23 +359,59 @@ mod tests {
     fn caps_lock_follows_get_char_for_key() {
         let p = probhat();
         // Letters: Shift XOR Caps Lock.
-        assert_eq!(p.char_for_key(&input(KeyCode::K, false, true, false), true), Some("খ"));
-        assert_eq!(p.char_for_key(&input(KeyCode::K, true, true, false), true), Some("ক"));
+        assert_eq!(
+            p.char_for_key(&input(KeyCode::K, false, true, false), true),
+            Some("খ")
+        );
+        assert_eq!(
+            p.char_for_key(&input(KeyCode::K, true, true, false), true),
+            Some("ক")
+        );
         // OEM keys: Caps Lock is ignored.
-        assert_eq!(p.char_for_key(&input(KeyCode::Slash, false, true, false), true), Some("্"));
-        assert_eq!(p.char_for_key(&input(KeyCode::Slash, true, true, false), true), Some("?"));
+        assert_eq!(
+            p.char_for_key(&input(KeyCode::Slash, false, true, false), true),
+            Some("্")
+        );
+        assert_eq!(
+            p.char_for_key(&input(KeyCode::Slash, true, true, false), true),
+            Some("?")
+        );
         // Digits and , - . = honour Caps Lock (see key_class).
-        assert_eq!(p.char_for_key(&input(KeyCode::Digit1, false, true, false), true), Some("!"));
-        assert_eq!(p.char_for_key(&input(KeyCode::Period, false, true, false), true), Some("ঁ"));
+        assert_eq!(
+            p.char_for_key(&input(KeyCode::Digit1, false, true, false), true),
+            Some("!")
+        );
+        assert_eq!(
+            p.char_for_key(&input(KeyCode::Period, false, true, false), true),
+            Some("ঁ")
+        );
         // AltGr levels.
-        assert_eq!(p.char_for_key(&input(KeyCode::Period, false, false, true), true), Some("\u{9BC}"));
-        assert_eq!(p.char_for_key(&input(KeyCode::Digit4, true, false, true), true), Some("৲"));
+        assert_eq!(
+            p.char_for_key(&input(KeyCode::Period, false, false, true), true),
+            Some("\u{9BC}")
+        );
+        assert_eq!(
+            p.char_for_key(&input(KeyCode::Digit4, true, false, true), true),
+            Some("৲")
+        );
         // Numeric keypad: no modifier at all (Caps Lock counts), and only
         // with the Bangla numpad option.
-        assert_eq!(p.char_for_key(&input(KeyCode::Numpad5, false, false, false), true), Some("৫"));
-        assert_eq!(p.char_for_key(&input(KeyCode::Numpad5, false, true, false), true), None);
-        assert_eq!(p.char_for_key(&input(KeyCode::Numpad5, false, false, false), false), None);
-        assert_eq!(p.char_for_key(&input(KeyCode::Backspace, false, false, false), true), None);
+        assert_eq!(
+            p.char_for_key(&input(KeyCode::Numpad5, false, false, false), true),
+            Some("৫")
+        );
+        assert_eq!(
+            p.char_for_key(&input(KeyCode::Numpad5, false, true, false), true),
+            None
+        );
+        assert_eq!(
+            p.char_for_key(&input(KeyCode::Numpad5, false, false, false), false),
+            None
+        );
+        assert_eq!(
+            p.char_for_key(&input(KeyCode::Backspace, false, false, false), true),
+            None
+        );
     }
 
     #[test]

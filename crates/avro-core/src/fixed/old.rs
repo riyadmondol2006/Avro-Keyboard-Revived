@@ -4,9 +4,12 @@
 //! consonant + aa-kar, ou-kar is e-kar + consonant + length mark. Reph is
 //! always moved in front of the consonant.
 
-use super::{B_A, CHANDRA, EKAR, FixedEngine, HASANTA, IKAR, OIKAR, RA, REPH, Step, YA_PHALA, full_vowel};
+use super::{
+    B_A, CHANDRA, EKAR, FixedEngine, HASANTA, IKAR, OIKAR, RA, REPH, Step, YA_PHALA, full_vowel,
+};
 use crate::chars::{
-    self, B_AA, B_AAKAR, B_EKAR, B_HASANTA, B_IKAR, B_LENGTH_MARK, B_OIKAR, B_OKAR, B_OUKAR, ZWJ, ZWNJ,
+    self, B_AA, B_AAKAR, B_EKAR, B_HASANTA, B_IKAR, B_LENGTH_MARK, B_OIKAR, B_OKAR, B_OUKAR, ZWJ,
+    ZWNJ,
 };
 
 /// A kar waiting for its consonant.

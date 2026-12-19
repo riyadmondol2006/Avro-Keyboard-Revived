@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use avro_core::keys::{key_for_us_char, KeyCode, KeyInput, Modifiers};
+use avro_core::keys::{KeyCode, KeyInput, Modifiers, key_for_us_char};
 use zbus::zvariant::{OwnedValue, Value};
 
 pub const SHIFT_MASK: u32 = 1 << 0;
@@ -103,8 +103,16 @@ pub fn key_input(keyval: u32, state: u32, altgr: bool) -> KeyInput {
         KP_DIVIDE => KeyCode::NumpadDivide,
         KP_0..=KP_9 => {
             const PAD: [KeyCode; 10] = [
-                KeyCode::Numpad0, KeyCode::Numpad1, KeyCode::Numpad2, KeyCode::Numpad3, KeyCode::Numpad4,
-                KeyCode::Numpad5, KeyCode::Numpad6, KeyCode::Numpad7, KeyCode::Numpad8, KeyCode::Numpad9,
+                KeyCode::Numpad0,
+                KeyCode::Numpad1,
+                KeyCode::Numpad2,
+                KeyCode::Numpad3,
+                KeyCode::Numpad4,
+                KeyCode::Numpad5,
+                KeyCode::Numpad6,
+                KeyCode::Numpad7,
+                KeyCode::Numpad8,
+                KeyCode::Numpad9,
             ];
             PAD[(keyval - KP_0) as usize]
         }
@@ -126,7 +134,14 @@ pub fn text(s: &str, underline: bool) -> Value<'static> {
     let len = s.chars().count() as u32;
     if underline && len > 0 {
         // IBusAttribute: type 1 = underline, value 1 = single.
-        attrs.push(Value::from(("IBusAttribute", empty_dict(), 1u32, 1u32, 0u32, len)));
+        attrs.push(Value::from((
+            "IBusAttribute",
+            empty_dict(),
+            1u32,
+            1u32,
+            0u32,
+            len,
+        )));
     }
     let attr_list = Value::from(("IBusAttrList", empty_dict(), attrs));
     Value::from(("IBusText", empty_dict(), s.to_string(), attr_list))
@@ -185,7 +200,11 @@ impl Prop {
             text(&self.tooltip, false),
             true,
             true,
-            if self.checked { PROP_STATE_CHECKED } else { PROP_STATE_UNCHECKED },
+            if self.checked {
+                PROP_STATE_CHECKED
+            } else {
+                PROP_STATE_UNCHECKED
+            },
             prop_list(&self.sub),
             text(&self.symbol, false),
         ))
@@ -204,13 +223,21 @@ mod tests {
 
     #[test]
     fn signatures_match_ibus() {
-        assert_eq!(text("আমি", true).value_signature().to_string(), "(sa{sv}sv)");
         assert_eq!(
-            lookup_table(&["a".into()], 0, 9).value_signature().to_string(),
+            text("আমি", true).value_signature().to_string(),
+            "(sa{sv}sv)"
+        );
+        assert_eq!(
+            lookup_table(&["a".into()], 0, 9)
+                .value_signature()
+                .to_string(),
             "(sa{sv}uubbiavav)"
         );
         let p = Prop::new("x", PROP_TYPE_NORMAL, "X");
-        assert_eq!(p.to_value().value_signature().to_string(), "(sa{sv}suvsvbbuvv)");
+        assert_eq!(
+            p.to_value().value_signature().to_string(),
+            "(sa{sv}suvsvbbuvv)"
+        );
         assert_eq!(prop_list(&[p]).value_signature().to_string(), "(sa{sv}av)");
     }
 

@@ -136,7 +136,8 @@ pub fn is_kar(c: char) -> bool {
 pub fn is_pure_consonant(c: char) -> bool {
     matches!(
         c,
-        '\u{995}'..='\u{9B9}' | '\u{9CE}' | '\u{9DC}' | '\u{9DD}' | '\u{9DF}' | '\u{9F0}' | '\u{9F1}'
+        '\u{995}'
+            ..='\u{9B9}' | '\u{9CE}' | '\u{9DC}' | '\u{9DD}' | '\u{9DF}' | '\u{9F0}' | '\u{9F1}'
     )
 }
 

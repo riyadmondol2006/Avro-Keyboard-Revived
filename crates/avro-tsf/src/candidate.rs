@@ -32,7 +32,12 @@ pub struct Style {
 
 impl Default for Style {
     fn default() -> Self {
-        Self { points: 18.0, high_contrast: false, show_typed_letters: true, bangla_ui: true }
+        Self {
+            points: 18.0,
+            high_contrast: false,
+            show_typed_letters: true,
+            bangla_ui: true,
+        }
     }
 }
 
@@ -92,7 +97,9 @@ thread_local! {
 fn with_state<R>(hwnd: HWND, f: impl FnOnce(&mut State) -> R) -> Option<R> {
     STATES.with(|s| {
         let mut s = s.borrow_mut();
-        s.iter_mut().find(|(h, _)| *h == hwnd.0 as isize).map(|(_, st)| f(st))
+        s.iter_mut()
+            .find(|(h, _)| *h == hwnd.0 as isize)
+            .map(|(_, st)| f(st))
     })
 }
 
@@ -159,7 +166,11 @@ fn make_font(points: f32, dpi: i32, face: &str, bold: bool) -> HFONT {
             0,
             0,
             0,
-            if bold { FW_SEMIBOLD.0 as i32 } else { FW_NORMAL.0 as i32 },
+            if bold {
+                FW_SEMIBOLD.0 as i32
+            } else {
+                FW_NORMAL.0 as i32
+            },
             0,
             0,
             0,
@@ -179,20 +190,37 @@ fn text_size(hdc: HDC, font: HFONT, text: &str) -> (i32, i32) {
     unsafe {
         let old = SelectObject(hdc, font.into());
         let mut buf = w.clone();
-        DrawTextW(hdc, &mut buf, &mut rc, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextW(
+            hdc,
+            &mut buf,
+            &mut rc,
+            DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
+        );
         SelectObject(hdc, old);
     }
     (rc.right - rc.left, rc.bottom - rc.top)
 }
 
-fn draw_text(hdc: HDC, font: HFONT, color: COLORREF, text: &str, rc: &RECT, flags: DRAW_TEXT_FORMAT) {
+fn draw_text(
+    hdc: HDC,
+    font: HFONT,
+    color: COLORREF,
+    text: &str,
+    rc: &RECT,
+    flags: DRAW_TEXT_FORMAT,
+) {
     let mut buf: Vec<u16> = text.encode_utf16().collect();
     let mut r = *rc;
     unsafe {
         let old = SelectObject(hdc, font.into());
         SetTextColor(hdc, color);
         SetBkMode(hdc, TRANSPARENT);
-        DrawTextW(hdc, &mut buf, &mut r, flags | DT_SINGLELINE | DT_NOPREFIX | DT_VCENTER);
+        DrawTextW(
+            hdc,
+            &mut buf,
+            &mut r,
+            flags | DT_SINGLELINE | DT_NOPREFIX | DT_VCENTER,
+        );
         SelectObject(hdc, old);
     }
 }
@@ -209,11 +237,19 @@ fn fill(hdc: HDC, rc: &RECT, color: COLORREF) {
 fn work_area(rc: &RECT) -> RECT {
     unsafe {
         let mon = MonitorFromRect(rc, MONITOR_DEFAULTTONEAREST);
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
         if GetMonitorInfoW(mon, &mut mi).as_bool() {
             mi.rcWork
         } else {
-            RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) }
+            RECT {
+                left: 0,
+                top: 0,
+                right: GetSystemMetrics(SM_CXSCREEN),
+                bottom: GetSystemMetrics(SM_CYSCREEN),
+            }
         }
     }
 }
@@ -243,7 +279,13 @@ impl CandidateWindow {
     pub fn new(on_click: ClickHandler) -> Option<Self> {
         let hwnd = create_popup(CANDIDATE_CLASS)?;
         STATES.with(|s| {
-            s.borrow_mut().push((hwnd.0 as isize, Box::new(State { on_click: Some(on_click), ..Default::default() })))
+            s.borrow_mut().push((
+                hwnd.0 as isize,
+                Box::new(State {
+                    on_click: Some(on_click),
+                    ..Default::default()
+                }),
+            ))
         });
         Some(Self { hwnd })
     }
@@ -256,7 +298,14 @@ impl CandidateWindow {
 
     /// Show `items` with `selected` highlighted near `anchor` (screen
     /// coordinates of the text being typed).
-    pub fn show(&self, roman: &str, items: &[String], selected: usize, anchor: RECT, style: &Style) {
+    pub fn show(
+        &self,
+        roman: &str,
+        items: &[String],
+        selected: usize,
+        anchor: RECT,
+        style: &Style,
+    ) {
         if items.is_empty() {
             self.hide();
             return;
@@ -302,7 +351,15 @@ impl CandidateWindow {
         });
         let (x, y) = place(&anchor, w, h, (4.0 * scale) as i32);
         unsafe {
-            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                x,
+                y,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
             let _ = InvalidateRect(Some(hwnd), None, true);
         }
     }
@@ -319,10 +376,19 @@ impl Drop for CandidateWindow {
 }
 
 fn hint_text(bangla: bool) -> &'static str {
-    if bangla { "↑ ↓ বেছে নিন  ·  Space লিখুন" } else { "↑ ↓ choose  ·  Space accept" }
+    if bangla {
+        "↑ ↓ বেছে নিন  ·  Space লিখুন"
+    } else {
+        "↑ ↓ choose  ·  Space accept"
+    }
 }
 
-unsafe extern "system" fn candidate_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn candidate_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     unsafe {
         match msg {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -379,24 +445,44 @@ fn paint_candidates(hwnd: HWND) {
             let pal = palette(st.style.high_contrast);
             fill(mem, &rc, pal.border);
             let bw = (2.0 * scale).max(1.0) as i32;
-            let inner = RECT { left: bw, top: bw, right: rc.right - bw, bottom: rc.bottom - bw };
+            let inner = RECT {
+                left: bw,
+                top: bw,
+                right: rc.right - bw,
+                bottom: rc.bottom - bw,
+            };
             fill(mem, &inner, pal.bg);
             let font = make_font(st.style.points, dpi, "Nirmala UI", false);
             let bold = make_font(st.style.points, dpi, "Nirmala UI", true);
             let small = make_font((st.style.points * 0.7).max(11.0), dpi, "Segoe UI", false);
             if st.style.show_typed_letters && !st.roman.is_empty() {
-                let r = RECT { left: pad, top: pad / 2, right: rc.right - pad, bottom: st.rows_top - pad / 4 };
+                let r = RECT {
+                    left: pad,
+                    top: pad / 2,
+                    right: rc.right - pad,
+                    bottom: st.rows_top - pad / 4,
+                };
                 draw_text(mem, small, pal.dim, &st.roman, &r, DT_LEFT);
             }
             for (i, item) in st.items.iter().enumerate() {
                 let top = st.rows_top + i as i32 * st.row_h;
-                let row = RECT { left: bw, top, right: rc.right - bw, bottom: top + st.row_h };
+                let row = RECT {
+                    left: bw,
+                    top,
+                    right: rc.right - bw,
+                    bottom: top + st.row_h,
+                };
                 let selected = i == st.selected;
                 if selected {
                     fill(mem, &row, pal.sel_bg);
                 }
                 let tr = RECT { left: pad, ..row };
-                let marker = RECT { left: pad / 3, top: row.top, right: pad, bottom: row.bottom };
+                let marker = RECT {
+                    left: pad / 3,
+                    top: row.top,
+                    right: pad,
+                    bottom: row.bottom,
+                };
                 if selected {
                     draw_text(mem, small, pal.sel_text, "▸", &marker, DT_LEFT);
                 }
@@ -405,13 +491,28 @@ fn paint_candidates(hwnd: HWND) {
                     if selected { bold } else { font },
                     if selected { pal.sel_text } else { pal.text },
                     item,
-                    &RECT { left: tr.left + (8.0 * scale) as i32, ..tr },
+                    &RECT {
+                        left: tr.left + (8.0 * scale) as i32,
+                        ..tr
+                    },
                     DT_LEFT,
                 );
             }
             let hint_top = st.rows_top + st.items.len() as i32 * st.row_h;
-            let hr = RECT { left: pad, top: hint_top, right: rc.right - pad, bottom: rc.bottom - bw };
-            draw_text(mem, small, pal.dim, hint_text(st.style.bangla_ui), &hr, DT_LEFT);
+            let hr = RECT {
+                left: pad,
+                top: hint_top,
+                right: rc.right - pad,
+                bottom: rc.bottom - bw,
+            };
+            draw_text(
+                mem,
+                small,
+                pal.dim,
+                hint_text(st.style.bangla_ui),
+                &hr,
+                DT_LEFT,
+            );
             let _ = DeleteObject(font.into());
             let _ = DeleteObject(bold.into());
             let _ = DeleteObject(small.into());
@@ -435,7 +536,9 @@ pub struct Banner {
 
 impl Banner {
     pub fn new() -> Option<Self> {
-        Some(Self { hwnd: create_popup(BANNER_CLASS)? })
+        Some(Self {
+            hwnd: create_popup(BANNER_CLASS)?,
+        })
     }
 
     /// Show `text` near `anchor` for about a second.
@@ -454,7 +557,15 @@ impl Banner {
         };
         let (x, y) = place(&anchor, w, h, (8.0 * scale) as i32);
         unsafe {
-            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                x,
+                y,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
             let _ = InvalidateRect(Some(hwnd), None, true);
             SetTimer(Some(hwnd), BANNER_TIMER, 1100, None);
         }
@@ -469,7 +580,12 @@ impl Drop for Banner {
     }
 }
 
-unsafe extern "system" fn banner_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn banner_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     unsafe {
         match msg {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -505,17 +621,31 @@ unsafe extern "system" fn banner_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
 /// the application uses a system caret.
 pub fn caret_rect() -> Option<RECT> {
     unsafe {
-        let mut gti = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        let mut gti = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
         let tid = windows::Win32::System::Threading::GetCurrentThreadId();
         GetGUIThreadInfo(tid, &mut gti).ok()?;
         if gti.hwndCaret.0.is_null() {
             return None;
         }
-        let mut tl = POINT { x: gti.rcCaret.left, y: gti.rcCaret.top };
-        let mut br = POINT { x: gti.rcCaret.right, y: gti.rcCaret.bottom };
+        let mut tl = POINT {
+            x: gti.rcCaret.left,
+            y: gti.rcCaret.top,
+        };
+        let mut br = POINT {
+            x: gti.rcCaret.right,
+            y: gti.rcCaret.bottom,
+        };
         let _ = ClientToScreen(gti.hwndCaret, &mut tl);
         let _ = ClientToScreen(gti.hwndCaret, &mut br);
-        Some(RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y })
+        Some(RECT {
+            left: tl.x,
+            top: tl.y,
+            right: br.x,
+            bottom: br.y,
+        })
     }
 }
 
@@ -526,6 +656,11 @@ pub fn foreground_center() -> RECT {
         let _ = GetWindowRect(GetForegroundWindow(), &mut rc);
         let cx = (rc.left + rc.right) / 2;
         let cy = (rc.top + rc.bottom) / 2;
-        RECT { left: cx - 60, top: cy - 20, right: cx + 60, bottom: cy }
+        RECT {
+            left: cx - 60,
+            top: cy - 20,
+            right: cx + 60,
+            bottom: cy,
+        }
     }
 }

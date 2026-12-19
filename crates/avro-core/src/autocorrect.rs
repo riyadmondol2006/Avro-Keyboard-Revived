@@ -29,7 +29,9 @@ pub fn parse(text: &str) -> Vec<(String, String)> {
 
 /// Serialize entries back to the `autodict.dct` format.
 pub fn serialize(entries: &[(String, String)]) -> String {
-    let mut s = String::from("// Avro Keyboard Revived - my autocorrect words (one \"typed replacement\" pair per line)\n");
+    let mut s = String::from(
+        "// Avro Keyboard Revived - my autocorrect words (one \"typed replacement\" pair per line)\n",
+    );
     for (from, to) in entries {
         s.push_str(from);
         s.push(' ');

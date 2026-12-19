@@ -42,10 +42,12 @@ mod exports {
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicPtr, Ordering};
 
-    use windows::Win32::Foundation::{CLASS_E_CLASSNOTAVAILABLE, E_POINTER, HINSTANCE, S_FALSE, S_OK};
+    use windows::Win32::Foundation::{
+        CLASS_E_CLASSNOTAVAILABLE, E_POINTER, HINSTANCE, S_FALSE, S_OK,
+    };
     use windows::Win32::System::Com::IClassFactory;
     use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
-    use windows_core::{Interface, BOOL, GUID, HRESULT};
+    use windows_core::{BOOL, GUID, HRESULT, Interface};
 
     use crate::factory::ClassFactory;
     use crate::guids::CLSID_TEXT_SERVICE;
@@ -66,7 +68,11 @@ mod exports {
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn DllGetClassObject(rclsid: *const GUID, riid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
+    extern "system" fn DllGetClassObject(
+        rclsid: *const GUID,
+        riid: *const GUID,
+        ppv: *mut *mut c_void,
+    ) -> HRESULT {
         if ppv.is_null() || rclsid.is_null() || riid.is_null() {
             return E_POINTER;
         }

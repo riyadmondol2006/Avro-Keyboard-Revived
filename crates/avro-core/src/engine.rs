@@ -35,19 +35,31 @@ pub struct KeyResult {
 impl KeyResult {
     /// Key consumed, nothing to insert.
     pub fn consumed() -> Self {
-        Self { handled: true, commit: None }
+        Self {
+            handled: true,
+            commit: None,
+        }
     }
     /// Key not consumed, nothing to insert.
     pub fn pass() -> Self {
-        Self { handled: false, commit: None }
+        Self {
+            handled: false,
+            commit: None,
+        }
     }
     /// Insert `text` and let the key through.
     pub fn commit_and_pass(text: Option<String>) -> Self {
-        Self { handled: false, commit: text }
+        Self {
+            handled: false,
+            commit: text,
+        }
     }
     /// Insert `text` and swallow the key.
     pub fn commit_and_consume(text: Option<String>) -> Self {
-        Self { handled: true, commit: text }
+        Self {
+            handled: true,
+            commit: text,
+        }
     }
 }
 
@@ -195,7 +207,11 @@ impl Engine {
     /// Suggestions for the current word (empty for fixed layouts or when
     /// suggestions are turned off and there is only one choice).
     pub fn candidates(&self) -> &[String] {
-        if self.fixed.is_some() { &[] } else { &self.phonetic.items }
+        if self.fixed.is_some() {
+            &[]
+        } else {
+            &self.phonetic.items
+        }
     }
 
     /// Index of the highlighted suggestion.
@@ -231,7 +247,11 @@ impl Engine {
                 let t = self.raw_preedit().to_string();
                 let had_word = !self.phonetic.roman.is_empty();
                 self.reset_phonetic();
-                if had_word && !t.is_empty() { Some(t) } else { None }
+                if had_word && !t.is_empty() {
+                    Some(t)
+                } else {
+                    None
+                }
             }
         };
         text.map(|t| self.output(&t))
@@ -254,7 +274,11 @@ impl Engine {
     }
 
     fn output(&self, s: &str) -> String {
-        if self.settings.output_bijoy { bijoy::unicode_to_bijoy(s) } else { s.to_string() }
+        if self.settings.output_bijoy {
+            bijoy::unicode_to_bijoy(s)
+        } else {
+            s.to_string()
+        }
     }
 
     /// Process one key press. See the module docs.
@@ -291,7 +315,11 @@ impl Engine {
                     && self.settings.tab_selects_next
                     && self.phonetic.items.len() > 1
                 {
-                    if key.mods.shift { self.move_selection(-1) } else { self.move_selection(1) }
+                    if key.mods.shift {
+                        self.move_selection(-1)
+                    } else {
+                        self.move_selection(1)
+                    }
                     KeyResult::consumed()
                 } else {
                     KeyResult::commit_and_pass(self.flush())
@@ -332,7 +360,10 @@ impl Engine {
             _ => {
                 if let Some(f) = &mut self.fixed {
                     let r = f.process_key(key);
-                    return KeyResult { handled: r.handled, commit: r.commit.map(|t| self.output(&t)) };
+                    return KeyResult {
+                        handled: r.handled,
+                        commit: r.commit.map(|t| self.output(&t)),
+                    };
                 }
                 self.phonetic_char(key)
             }
@@ -358,7 +389,13 @@ impl Engine {
         let mut out = String::new();
         for c in english.chars() {
             let input = match crate::keys::key_for_us_char(c) {
-                Some((code, shift)) => KeyInput::new(code, crate::keys::Modifiers { shift, ..Default::default() }),
+                Some((code, shift)) => KeyInput::new(
+                    code,
+                    crate::keys::Modifiers {
+                        shift,
+                        ..Default::default()
+                    },
+                ),
                 None => {
                     if let Some(t) = self.flush() {
                         out.push_str(&t);
@@ -372,9 +409,10 @@ impl Engine {
                 out.push_str(&t);
             }
             if !r.handled
-                && let Some(ch) = input.us_char() {
-                    out.push(ch);
-                }
+                && let Some(ch) = input.us_char()
+            {
+                out.push(ch);
+            }
         }
         if let Some(t) = self.flush() {
             out.push_str(&t);
@@ -384,7 +422,9 @@ impl Engine {
 
     fn update_phonetic(&mut self) {
         let p = &mut self.phonetic;
-        let s = p.suggester.suggest(&p.roman, &self.settings, &self.autocorrect, &self.memory);
+        let s = p
+            .suggester
+            .suggest(&p.roman, &self.settings, &self.autocorrect, &self.memory);
         p.items = s.items;
         p.selected = s.selected;
     }
@@ -405,9 +445,10 @@ impl Engine {
         }
         let (_, mid, _) = crate::suggest::cut_text(&self.phonetic.roman);
         if let Some(item) = self.phonetic.items.get(self.phonetic.selected).cloned()
-            && !mid.trim().is_empty() {
-                self.memory.set(&mid, &item);
-            }
+            && !mid.trim().is_empty()
+        {
+            self.memory.set(&mid, &item);
+        }
     }
 }
 
@@ -431,7 +472,13 @@ mod tests {
         assert_eq!(e.preedit(), "আমি");
         assert!(e.show_candidates());
         let r = e.process_key(&KeyInput::plain(KeyCode::Space));
-        assert_eq!(r, KeyResult { handled: false, commit: Some("আমি".into()) });
+        assert_eq!(
+            r,
+            KeyResult {
+                handled: false,
+                commit: Some("আমি".into())
+            }
+        );
         assert!(!e.is_composing());
     }
 
@@ -468,7 +515,13 @@ mod tests {
     fn shortcuts_flush_and_pass() {
         let mut e = Engine::default();
         e.process_key(&KeyInput::plain(KeyCode::A));
-        let r = e.process_key(&KeyInput::new(KeyCode::C, Modifiers { ctrl: true, ..Default::default() }));
+        let r = e.process_key(&KeyInput::new(
+            KeyCode::C,
+            Modifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+        ));
         assert!(!r.handled);
         assert_eq!(r.commit.as_deref(), Some("আ"));
     }

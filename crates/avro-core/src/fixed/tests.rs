@@ -24,11 +24,23 @@ fn s(code: KeyCode) -> KeyInput {
 }
 
 fn ag(code: KeyCode) -> KeyInput {
-    KeyInput::new(code, Modifiers { altgr: true, ..Default::default() })
+    KeyInput::new(
+        code,
+        Modifiers {
+            altgr: true,
+            ..Default::default()
+        },
+    )
 }
 
 fn caps(code: KeyCode) -> KeyInput {
-    KeyInput::new(code, Modifiers { caps_lock: true, ..Default::default() })
+    KeyInput::new(
+        code,
+        Modifiers {
+            caps_lock: true,
+            ..Default::default()
+        },
+    )
 }
 
 fn engine(id: &str, f: impl FnOnce(&mut FixedOptions)) -> FixedEngine {
@@ -84,7 +96,10 @@ fn kar_after_hasanta_forms_full_vowel() {
     assert_eq!(typed(&mut e, &[k(K), k(Slash), k(BracketLeft)]), "কএ");
     // Hasanta twice: explicit hasanta (ZWNJ).
     let mut e = modern("probhat");
-    assert_eq!(typed(&mut e, &[k(K), k(Slash), k(Slash)]), format!("ক্{ZWNJ}"));
+    assert_eq!(
+        typed(&mut e, &[k(K), k(Slash), k(Slash)]),
+        format!("ক্{ZWNJ}")
+    );
     // The hasanta rule is not switched off with automatic vowel forming.
     let mut e = engine("probhat", |o| o.automatic_vowel_forming = false);
     assert_eq!(typed(&mut e, &[k(K), k(Slash), k(I)]), "কই");
@@ -209,7 +224,10 @@ fn unmapped_key_ends_word_and_passes() {
 fn space_flushes() {
     let mut e = modern("probhat");
     typed(&mut e, &[k(K)]);
-    assert_eq!(e.process_key(&k(Space)), KeyResult::commit_and_pass(Some("ক".into())));
+    assert_eq!(
+        e.process_key(&k(Space)),
+        KeyResult::commit_and_pass(Some("ক".into()))
+    );
 }
 
 #[test]
@@ -220,7 +238,10 @@ fn shift_caps_lock_and_numpad() {
     let mut e = modern("probhat");
     assert_eq!(typed(&mut e, &[k(Numpad1), k(Numpad2), ag(Digit1)]), "১২৴");
     // Keypad with Caps Lock has no mapping.
-    assert_eq!(e.process_key(&caps(Numpad3)), KeyResult::commit_and_pass(Some("১২৴".into())));
+    assert_eq!(
+        e.process_key(&caps(Numpad3)),
+        KeyResult::commit_and_pass(Some("১২৴".into()))
+    );
     let mut e = modern("probhat");
     e.set_numpad_bangla(false);
     assert_eq!(e.process_key(&k(Numpad1)), KeyResult::pass());
@@ -250,7 +271,10 @@ fn old_style_o_and_ou_kar() {
     let mut e = old("probhat");
     assert_eq!(typed(&mut e, &[k(BracketLeft), k(K), k(A)]), "কো");
     let mut e = old("probhat");
-    assert_eq!(typed(&mut e, &[k(BracketLeft), k(K), ag(BracketRight)]), "কৌ");
+    assert_eq!(
+        typed(&mut e, &[k(BracketLeft), k(K), ag(BracketRight)]),
+        "কৌ"
+    );
 }
 
 #[test]
@@ -318,12 +342,19 @@ fn old_style_pending_kar_is_dropped_at_word_end() {
 
 #[test]
 fn engine_types_with_fixed_layout() {
-    let mut e = Engine::new(EngineSettings { layout: "probhat".into(), ..Default::default() });
+    let mut e = Engine::new(EngineSettings {
+        layout: "probhat".into(),
+        ..Default::default()
+    });
     assert!(!e.is_phonetic());
     assert_eq!(e.type_text("ka ki i"), "কা কি ই");
     assert!(e.candidates().is_empty());
 
-    let mut e = Engine::new(EngineSettings { layout: "probhat".into(), output_bijoy: true, ..Default::default() });
+    let mut e = Engine::new(EngineSettings {
+        layout: "probhat".into(),
+        output_bijoy: true,
+        ..Default::default()
+    });
     // ক া ম ি -> "Kvwg" in Bijoy.
     assert_eq!(e.type_text("kami"), "Kvwg");
 }

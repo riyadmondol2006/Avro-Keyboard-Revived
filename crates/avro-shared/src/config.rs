@@ -64,7 +64,12 @@ impl TextSize {
         }
     }
 
-    pub const ALL: [TextSize; 4] = [TextSize::Normal, TextSize::Large, TextSize::ExtraLarge, TextSize::Huge];
+    pub const ALL: [TextSize; 4] = [
+        TextSize::Normal,
+        TextSize::Large,
+        TextSize::ExtraLarge,
+        TextSize::Huge,
+    ];
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -95,7 +100,11 @@ impl Default for UiSettings {
             high_contrast: false,
             show_mode_banner: true,
             show_typed_letters: true,
-            toggle_shortcut: if cfg!(target_os = "windows") { "F12".into() } else { String::new() },
+            toggle_shortcut: if cfg!(target_os = "windows") {
+                "F12".into()
+            } else {
+                String::new()
+            },
             setup_done: false,
         }
     }
@@ -114,14 +123,20 @@ pub struct UpdateSettings {
 
 impl Default for UpdateSettings {
     fn default() -> Self {
-        Self { automatic: true, last_check: 0, skipped_version: String::new() }
+        Self {
+            automatic: true,
+            last_check: 0,
+            skipped_version: String::new(),
+        }
     }
 }
 
 impl Config {
     /// Load the configuration, falling back to defaults on any problem.
     pub fn load() -> Config {
-        paths::config_file().map(|p| Self::load_from(&p)).unwrap_or_default()
+        paths::config_file()
+            .map(|p| Self::load_from(&p))
+            .unwrap_or_default()
     }
 
     pub fn load_from(path: &Path) -> Config {
@@ -148,7 +163,9 @@ impl Config {
     /// Modification time of the config file, used to notice changes made
     /// by the settings app.
     pub fn modified() -> Option<SystemTime> {
-        paths::config_file().and_then(|p| fs::metadata(p).ok()).and_then(|m| m.modified().ok())
+        paths::config_file()
+            .and_then(|p| fs::metadata(p).ok())
+            .and_then(|m| m.modified().ok())
     }
 }
 
@@ -184,7 +201,10 @@ impl Default for ConfigWatcher {
 
 impl ConfigWatcher {
     pub fn new() -> Self {
-        Self { stamp: Config::modified(), config: Config::load() }
+        Self {
+            stamp: Config::modified(),
+            config: Config::load(),
+        }
     }
 
     pub fn config(&self) -> &Config {

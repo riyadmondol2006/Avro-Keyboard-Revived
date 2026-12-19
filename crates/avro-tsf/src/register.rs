@@ -9,14 +9,17 @@ use std::ffi::c_void;
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::{ERROR_SUCCESS, MAX_PATH};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoUninitialize,
+};
 use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows_core::{s, w, BOOL, GUID, PCWSTR};
+use windows_core::{BOOL, GUID, PCWSTR, s, w};
 
 use crate::guids::*;
 use crate::util::{wide, wide_z};
@@ -33,7 +36,8 @@ const CATEGORIES: [GUID; 4] = [
     GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
 ];
 
-pub const PROFILES: [(u16, GUID); 2] = [(LANGID_BN_BD, PROFILE_BN_BD), (LANGID_BN_IN, PROFILE_BN_IN)];
+pub const PROFILES: [(u16, GUID); 2] =
+    [(LANGID_BN_BD, PROFILE_BN_BD), (LANGID_BN_IN, PROFILE_BN_IN)];
 
 fn clsid_key() -> String {
     format!("SOFTWARE\\Classes\\CLSID\\{{{CLSID_TEXT_SERVICE:?}}}")
@@ -56,22 +60,43 @@ fn set_string(key: HKEY, name: Option<&str>, value: &str) -> windows_core::Resul
     let r = unsafe {
         RegSetValueExW(
             key,
-            name_w.as_ref().map(|n| PCWSTR(n.as_ptr())).unwrap_or(PCWSTR::null()),
+            name_w
+                .as_ref()
+                .map(|n| PCWSTR(n.as_ptr()))
+                .unwrap_or(PCWSTR::null()),
             Some(0),
             REG_SZ,
             Some(bytes),
         )
     };
-    if r == ERROR_SUCCESS { Ok(()) } else { Err(r.to_hresult().into()) }
+    if r == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(r.to_hresult().into())
+    }
 }
 
 fn create_key(parent: HKEY, path: &str) -> windows_core::Result<HKEY> {
     let p = wide_z(path);
     let mut key = HKEY::default();
     let r = unsafe {
-        RegCreateKeyExW(parent, PCWSTR(p.as_ptr()), Some(0), None, REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut key, None)
+        RegCreateKeyExW(
+            parent,
+            PCWSTR(p.as_ptr()),
+            Some(0),
+            None,
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut key,
+            None,
+        )
     };
-    if r == ERROR_SUCCESS { Ok(key) } else { Err(r.to_hresult().into()) }
+    if r == ERROR_SUCCESS {
+        Ok(key)
+    } else {
+        Err(r.to_hresult().into())
+    }
 }
 
 struct ComInit(bool);
@@ -97,14 +122,18 @@ pub fn register_server() -> windows_core::Result<()> {
         let key = create_key(HKEY_LOCAL_MACHINE, &clsid_key())?;
         set_string(key, None, DESCRIPTION)?;
         let _ = RegCloseKey(key);
-        let key = create_key(HKEY_LOCAL_MACHINE, &format!("{}\\InprocServer32", clsid_key()))?;
+        let key = create_key(
+            HKEY_LOCAL_MACHINE,
+            &format!("{}\\InprocServer32", clsid_key()),
+        )?;
         set_string(key, None, &path)?;
         set_string(key, Some("ThreadingModel"), "Apartment")?;
         let _ = RegCloseKey(key);
     }
     let _com = ComInit::new();
     unsafe {
-        let mgr: ITfInputProcessorProfileMgr = CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
+        let mgr: ITfInputProcessorProfileMgr =
+            CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
         let desc = wide(DESCRIPTION);
         let icon = wide(&path);
         for (lang, profile) in PROFILES {
@@ -121,7 +150,8 @@ pub fn register_server() -> windows_core::Result<()> {
                 0,
             )?;
         }
-        let cats: ITfCategoryMgr = CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
+        let cats: ITfCategoryMgr =
+            CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
         for cat in CATEGORIES {
             cats.RegisterCategory(&CLSID_TEXT_SERVICE, &cat, &CLSID_TEXT_SERVICE)?;
         }
@@ -134,12 +164,20 @@ pub fn unregister_server() -> windows_core::Result<()> {
     {
         let _com = ComInit::new();
         unsafe {
-            if let Ok(mgr) = CoCreateInstance::<_, ITfInputProcessorProfileMgr>(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER) {
+            if let Ok(mgr) = CoCreateInstance::<_, ITfInputProcessorProfileMgr>(
+                &CLSID_TF_InputProcessorProfiles,
+                None,
+                CLSCTX_INPROC_SERVER,
+            ) {
                 for (lang, profile) in PROFILES {
                     let _ = mgr.UnregisterProfile(&CLSID_TEXT_SERVICE, lang, &profile, 0);
                 }
             }
-            if let Ok(cats) = CoCreateInstance::<_, ITfCategoryMgr>(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER) {
+            if let Ok(cats) = CoCreateInstance::<_, ITfCategoryMgr>(
+                &CLSID_TF_CategoryMgr,
+                None,
+                CLSCTX_INPROC_SERVER,
+            ) {
                 for cat in CATEGORIES {
                     let _ = cats.UnregisterCategory(&CLSID_TEXT_SERVICE, &cat, &CLSID_TEXT_SERVICE);
                 }
@@ -157,7 +195,15 @@ pub fn unregister_server() -> windows_core::Result<()> {
 pub fn is_installed() -> bool {
     let k = wide_z(&format!("{}\\InprocServer32", clsid_key()));
     let mut key = HKEY::default();
-    let r = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(k.as_ptr()), Some(0), KEY_READ, &mut key) };
+    let r = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(k.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut key,
+        )
+    };
     if r == ERROR_SUCCESS {
         unsafe {
             let _ = RegCloseKey(key);
@@ -172,11 +218,18 @@ pub fn is_installed() -> bool {
 pub fn is_enabled_for_current_user() -> bool {
     let _com = ComInit::new();
     unsafe {
-        let Ok(profiles) = CoCreateInstance::<_, ITfInputProcessorProfiles>(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER) else {
+        let Ok(profiles) = CoCreateInstance::<_, ITfInputProcessorProfiles>(
+            &CLSID_TF_InputProcessorProfiles,
+            None,
+            CLSCTX_INPROC_SERVER,
+        ) else {
             return false;
         };
         PROFILES.iter().any(|(lang, profile)| {
-            profiles.IsEnabledLanguageProfile(&CLSID_TEXT_SERVICE, *lang, profile).map(|b| b.as_bool()).unwrap_or(false)
+            profiles
+                .IsEnabledLanguageProfile(&CLSID_TEXT_SERVICE, *lang, profile)
+                .map(|b| b.as_bool())
+                .unwrap_or(false)
         })
     }
 }
@@ -191,7 +244,8 @@ pub fn enable_for_current_user() -> windows_core::Result<()> {
         let Some(f) = GetProcAddress(lib, s!("InstallLayoutOrTip")) else {
             return Err(windows_core::Error::from_thread());
         };
-        let f: InstallLayoutOrTipFn = std::mem::transmute::<unsafe extern "system" fn() -> isize, InstallLayoutOrTipFn>(f);
+        let f: InstallLayoutOrTipFn =
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, InstallLayoutOrTipFn>(f);
         let tip = wide_z(&layout_or_tip_string(LANGID_BN_BD, &PROFILE_BN_BD));
         if f(PCWSTR(tip.as_ptr()), 0).as_bool() {
             Ok(())
@@ -212,7 +266,14 @@ pub fn launch_settings_app() {
         if exe.exists() {
             let exe_w = wide_z(&exe.to_string_lossy());
             unsafe {
-                ShellExecuteW(None, w!("open"), PCWSTR(exe_w.as_ptr()), None, None, SW_SHOWNORMAL);
+                ShellExecuteW(
+                    None,
+                    w!("open"),
+                    PCWSTR(exe_w.as_ptr()),
+                    None,
+                    None,
+                    SW_SHOWNORMAL,
+                );
             }
             return;
         }

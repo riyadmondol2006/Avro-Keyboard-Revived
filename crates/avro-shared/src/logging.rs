@@ -23,14 +23,25 @@ impl Log for FileLogger {
     }
 
     fn log(&self, record: &Record) {
-        let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let line = format!("{secs} {:<5} {}: {}\n", record.level(), record.target(), record.args());
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let line = format!(
+            "{secs} {:<5} {}: {}\n",
+            record.level(),
+            record.target(),
+            record.args()
+        );
         if self.stderr {
             eprint!("{line}");
         }
         let guard = self.path.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(path) = guard.as_ref() {
-            if fs::metadata(path).map(|m| m.len() > MAX_SIZE).unwrap_or(false) {
+            if fs::metadata(path)
+                .map(|m| m.len() > MAX_SIZE)
+                .unwrap_or(false)
+            {
                 let _ = fs::rename(path, path.with_extension("log.old"));
             }
             if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
@@ -50,9 +61,16 @@ pub fn init(component: &str) {
         Some(d.join(format!("{component}.log")))
     });
     let stderr = std::env::var_os("AVRO_REVIVED_LOG_STDERR").is_some();
-    let logger = Box::new(FileLogger { path: Mutex::new(path), stderr });
+    let logger = Box::new(FileLogger {
+        path: Mutex::new(path),
+        stderr,
+    });
     if log::set_boxed_logger(logger).is_ok() {
-        let level = if std::env::var_os("AVRO_REVIVED_DEBUG").is_some() { LevelFilter::Debug } else { LevelFilter::Info };
+        let level = if std::env::var_os("AVRO_REVIVED_DEBUG").is_some() {
+            LevelFilter::Debug
+        } else {
+            LevelFilter::Info
+        };
         log::set_max_level(level);
     }
 }

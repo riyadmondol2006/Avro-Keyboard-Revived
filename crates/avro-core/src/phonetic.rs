@@ -25,7 +25,10 @@ pub struct ParserOptions {
 
 impl Default for ParserOptions {
     fn default() -> Self {
-        Self { jo_nukta: false, colon_is_bisharga: true }
+        Self {
+            jo_nukta: false,
+            colon_is_bisharga: true,
+        }
     }
 }
 
@@ -158,7 +161,12 @@ pub fn convert(english: &str, autocorrect: Option<&AutoCorrect>, opts: ParserOpt
 
 /// The letter-by-letter conversion (`MyConvert`), no autocorrect.
 pub fn parse(text: &str, opts: ParserOptions) -> String {
-    let mut p = Parser { t: text.chars().collect(), pos: 0, rs: String::new(), opts };
+    let mut p = Parser {
+        t: text.chars().collect(),
+        pos: 0,
+        rs: String::new(),
+        opts,
+    };
     p.run();
     p.rs
 }
@@ -174,14 +182,35 @@ fn is_consonant(c: Option<char>) -> bool {
     matches!(
         c.map(|c| c.to_ascii_lowercase()),
         Some(
-            'b' | 'c' | 'd' | 'f' | 'g' | 'h' | 'j' | 'k' | 'l' | 'm' | 'n' | 'p' | 'q' | 'r' | 's'
-                | 't' | 'v' | 'w' | 'x' | 'y' | 'z'
+            'b' | 'c'
+                | 'd'
+                | 'f'
+                | 'g'
+                | 'h'
+                | 'j'
+                | 'k'
+                | 'l'
+                | 'm'
+                | 'n'
+                | 'p'
+                | 'q'
+                | 'r'
+                | 's'
+                | 't'
+                | 'v'
+                | 'w'
+                | 'x'
+                | 'y'
+                | 'z'
         )
     )
 }
 
 fn is_vowel(c: Option<char>) -> bool {
-    matches!(c.map(|c| c.to_ascii_lowercase()), Some('a' | 'e' | 'i' | 'o' | 'u'))
+    matches!(
+        c.map(|c| c.to_ascii_lowercase()),
+        Some('a' | 'e' | 'i' | 'o' | 'u')
+    )
 }
 
 fn is_number(c: Option<char>) -> bool {
@@ -190,7 +219,11 @@ fn is_number(c: Option<char>) -> bool {
 
 impl Parser {
     fn at(&self, i: isize) -> Option<char> {
-        if i < 0 { None } else { self.t.get(i as usize).copied() }
+        if i < 0 {
+            None
+        } else {
+            self.t.get(i as usize).copied()
+        }
     }
     fn prev(&self) -> Option<char> {
         self.at(self.pos as isize - 1)
@@ -224,7 +257,9 @@ impl Parser {
         self.pos += advance;
     }
     fn starts_with(&self, pat: &str) -> bool {
-        pat.chars().enumerate().all(|(k, c)| self.t.get(self.pos + k) == Some(&c))
+        pat.chars()
+            .enumerate()
+            .all(|(k, c)| self.t.get(self.pos + k) == Some(&c))
     }
     fn cnv(&mut self, pat: &str, out: &[&str]) -> bool {
         if self.starts_with(pat) {
@@ -381,7 +416,11 @@ impl Parser {
             ':' => {
                 let next_is_tick = self.next() == Some('`');
                 if self.opts.colon_is_bisharga {
-                    if !next_is_tick { self.add(B_BISHARGA) } else { self.add_ex(":", 2) }
+                    if !next_is_tick {
+                        self.add(B_BISHARGA)
+                    } else {
+                        self.add_ex(":", 2)
+                    }
                 } else if next_is_tick {
                     self.add_ex(B_BISHARGA, 2)
                 } else {
@@ -389,7 +428,11 @@ impl Parser {
                 }
             }
             '^' => {
-                if self.next() != Some('`') { self.add(B_CHANDRA) } else { self.add_ex("^", 2) }
+                if self.next() != Some('`') {
+                    self.add(B_CHANDRA)
+                } else {
+                    self.add_ex("^", 2)
+                }
             }
             ',' => {
                 if self.next() == Some(',') {
@@ -408,7 +451,8 @@ impl Parser {
     }
 
     fn dot(&mut self) {
-        if self.cnv("...", &["..."]) || self.cnv(".`", &["."]) || self.cnv("..", &[B_DARI, B_DARI]) {
+        if self.cnv("...", &["..."]) || self.cnv(".`", &["."]) || self.cnv("..", &[B_DARI, B_DARI])
+        {
             return;
         }
         if is_number(self.next()) {
@@ -444,7 +488,9 @@ impl Parser {
         if !is_consonant(self.prev()) || self.beginning() {
             let _ = self.cnv("OI", &[B_OI]) || self.cnv("OU", &[B_OU]) || self.cnv("O", &[B_O]);
         } else {
-            let _ = self.cnv("OI", &[B_OIKAR]) || self.cnv("OU", &[B_OUKAR]) || self.cnv("O", &[B_OKAR]);
+            let _ = self.cnv("OI", &[B_OIKAR])
+                || self.cnv("OU", &[B_OUKAR])
+                || self.cnv("O", &[B_OKAR]);
         }
     }
 
@@ -477,7 +523,12 @@ impl Parser {
             return;
         }
         let n1 = self.next_ex(1);
-        if !is_consonant(prev) && !is_vowel(n1) && n1 != Some('r') && n1.is_some() && self.cnv("rr", &[B_R, B_HASANTA]) {
+        if !is_consonant(prev)
+            && !is_vowel(n1)
+            && n1 != Some('r')
+            && n1.is_some()
+            && self.cnv("rr", &[B_R, B_HASANTA])
+        {
             return;
         }
         if self.cnv("Rg", &[B_RR, B_HASANTA, B_G]) || self.cnv("Rh", &[B_RRH]) {
@@ -537,7 +588,10 @@ mod tests {
         assert_eq!(p("1.5"), "১.৫");
         assert_eq!(p("$"), "৳");
         assert_eq!(p("ha:"), "হাঃ");
-        let o = ParserOptions { colon_is_bisharga: false, ..Default::default() };
+        let o = ParserOptions {
+            colon_is_bisharga: false,
+            ..Default::default()
+        };
         assert_eq!(convert("ha:", None, o), "হা:");
         assert_eq!(convert("ha:`", None, o), "হাঃ");
     }
@@ -546,12 +600,21 @@ mod tests {
     fn autocorrect_applies() {
         let ac = AutoCorrect::builtin().with_user_entries(&[("amr".into(), "amar".into())]);
         assert_eq!(convert("amr", Some(&ac), ParserOptions::default()), "আমার");
-        assert_eq!(convert("\"amr\"", Some(&ac), ParserOptions::default()), "\"আমার\"");
+        assert_eq!(
+            convert("\"amr\"", Some(&ac), ParserOptions::default()),
+            "\"আমার\""
+        );
     }
 
     #[test]
     fn cut_text() {
-        assert_eq!(cut_text_for_parser("\"ami,"), ("\"".into(), "ami".into(), ",".into()));
-        assert_eq!(cut_text_for_parser("..."), ("...".into(), "".into(), "".into()));
+        assert_eq!(
+            cut_text_for_parser("\"ami,"),
+            ("\"".into(), "ami".into(), ",".into())
+        );
+        assert_eq!(
+            cut_text_for_parser("..."),
+            ("...".into(), "".into(), "".into())
+        );
     }
 }

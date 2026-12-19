@@ -132,9 +132,17 @@ impl FixedEngine {
             }
             _ => {}
         }
-        let c = self.layout.char_for_key(key, self.numpad_bangla).unwrap_or("").to_string();
+        let c = self
+            .layout
+            .char_for_key(key, self.numpad_bangla)
+            .unwrap_or("")
+            .to_string();
         self.new_text.clone_from(&self.text);
-        let step = if self.options.full_old_style_typing { self.old_key(&c) } else { self.modern_key(&c) };
+        let step = if self.options.full_old_style_typing {
+            self.old_key(&c)
+        } else {
+            self.modern_key(&c)
+        };
         match step {
             Step::Emit(s) if !s.is_empty() => {
                 self.set_last_char(&s);
@@ -167,7 +175,11 @@ impl FixedEngine {
             // The original lets this Backspace reach the application (which
             // deletes the only character) and forgets the word.
             self.reset();
-            return if len == 1 { KeyResult::consumed() } else { KeyResult::pass() };
+            return if len == 1 {
+                KeyResult::consumed()
+            } else {
+                KeyResult::pass()
+            };
         }
         self.new_text.clone_from(&self.text);
         self.internal_backspace(1);
@@ -208,7 +220,11 @@ impl FixedEngine {
 
     /// `LastChars[i]` (1-based); a space beyond the tracked characters.
     fn lc(&self, i: usize) -> char {
-        if (1..=TRACK_L).contains(&i) { self.last_chars[i - 1] } else { ' ' }
+        if (1..=TRACK_L).contains(&i) {
+            self.last_chars[i - 1]
+        } else {
+            ' '
+        }
     }
 
     /// `LastChar`.

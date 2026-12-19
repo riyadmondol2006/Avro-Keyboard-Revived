@@ -9,8 +9,14 @@ fn main() {
         return;
     }
     let version = std::env::var("CARGO_PKG_VERSION").unwrap();
-    let mut parts = version.split(['.', '-']).map(|p| p.parse::<u32>().unwrap_or(0));
-    let (v1, v2, v3) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    let mut parts = version
+        .split(['.', '-'])
+        .map(|p| p.parse::<u32>().unwrap_or(0));
+    let (v1, v2, v3) = (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    );
     let manifest_dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let rc = std::fs::read_to_string(manifest_dir.join("resources/avro_tsf.rc"))
         .unwrap()
@@ -21,5 +27,7 @@ fn main() {
     // Write next to the original so relative icon paths still resolve.
     let generated = manifest_dir.join("resources/avro_tsf.generated.rc");
     std::fs::write(&generated, rc).unwrap();
-    embed_resource::compile(&generated, embed_resource::NONE).manifest_optional().unwrap();
+    embed_resource::compile(&generated, embed_resource::NONE)
+        .manifest_optional()
+        .unwrap();
 }

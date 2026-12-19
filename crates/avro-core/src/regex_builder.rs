@@ -25,8 +25,26 @@ fn is_consonant(c: Option<char>) -> bool {
     matches!(
         c.map(|c| c.to_ascii_lowercase()),
         Some(
-            'b' | 'c' | 'd' | 'f' | 'g' | 'h' | 'j' | 'k' | 'l' | 'm' | 'n' | 'p' | 'q' | 'r' | 's'
-                | 't' | 'v' | 'w' | 'x' | 'y' | 'z'
+            'b' | 'c'
+                | 'd'
+                | 'f'
+                | 'g'
+                | 'h'
+                | 'j'
+                | 'k'
+                | 'l'
+                | 'm'
+                | 'n'
+                | 'p'
+                | 'q'
+                | 'r'
+                | 's'
+                | 't'
+                | 'v'
+                | 'w'
+                | 'x'
+                | 'y'
+                | 'z'
         )
     )
 }
@@ -54,7 +72,12 @@ pub fn build(english: &str) -> Option<String> {
         .chars()
         .filter(|c| !STRIPPED.contains(c))
         .collect();
-    let mut b = Builder { t: text, pos: 0, rs: String::new(), c: constants() };
+    let mut b = Builder {
+        t: text,
+        pos: 0,
+        rs: String::new(),
+        c: constants(),
+    };
     b.run();
     Some(b.rs)
 }
@@ -75,7 +98,11 @@ impl Builder<'_> {
     /// first position (Delphi `MidStr(s, 0, 1)` clamps to index 1). We keep
     /// that quirk so suggestions match the original program.
     fn prev(&self) -> Option<char> {
-        if self.pos == 0 { self.at(0) } else { self.at(self.pos - 1) }
+        if self.pos == 0 {
+            self.at(0)
+        } else {
+            self.at(self.pos - 1)
+        }
     }
 
     fn next(&self) -> Option<char> {
@@ -114,7 +141,11 @@ impl Builder<'_> {
 
     fn cnv(&mut self, pat: &str, key: &str) -> bool {
         let n = pat.chars().count();
-        if !pat.chars().enumerate().all(|(k, c)| self.at(self.pos + k) == Some(c)) {
+        if !pat
+            .chars()
+            .enumerate()
+            .all(|(k, c)| self.at(self.pos + k) == Some(c))
+        {
             return false;
         }
         let next_after = self.at(self.pos + n);
@@ -138,7 +169,9 @@ impl Builder<'_> {
             let before = self.pos;
             let ch = self.t[self.pos];
             match ch {
-                '0' => self.add_rs(&format!("(({B_0})|(0)|({B_SH}{B_UUKAR}{B_N}{B_HASANTA}{B_Z}))")),
+                '0' => self.add_rs(&format!(
+                    "(({B_0})|(0)|({B_SH}{B_UUKAR}{B_N}{B_HASANTA}{B_Z}))"
+                )),
                 '1' => self.add_rs(&format!("(({B_1})|(1)|({B_E}{B_K}))")),
                 '2' => self.add_rs(&format!("(({B_2})|(2)|({B_D}{B_UKAR}{B_I}))")),
                 '3' => self.add_rs(&format!("(({B_3})|(3)|({B_T}{B_IKAR}{B_N}))")),
@@ -163,7 +196,8 @@ impl Builder<'_> {
                 'm' => self.table(rules::RX_M),
                 'n' => self.table(rules::RX_N),
                 'o' => {
-                    let handled = self.cnv("oo", "r_OO") || self.cnv("oi", "r_OI") || self.cnv("ou", "r_OU");
+                    let handled =
+                        self.cnv("oo", "r_OO") || self.cnv("oi", "r_OI") || self.cnv("ou", "r_OU");
                     if !handled {
                         if self.beginning() {
                             self.cnv("o", "r_OFirst");
@@ -199,7 +233,9 @@ impl Builder<'_> {
 mod tests {
     #[test]
     fn builds_and_compiles() {
-        for w in ["ami", "bangla", "kemon", "shikkha", "ngkSh", "o", "123", "chchh"] {
+        for w in [
+            "ami", "bangla", "kemon", "shikkha", "ngkSh", "o", "123", "chchh",
+        ] {
             let p = super::build(w).expect("pattern");
             regex::RegexBuilder::new(&format!("^{p}$"))
                 .size_limit(64 << 20)

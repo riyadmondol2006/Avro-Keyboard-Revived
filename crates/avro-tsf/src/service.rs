@@ -20,11 +20,11 @@ use std::time::{Duration, Instant};
 use avro_core::engine::InputMode;
 use avro_core::{Engine, KeyCode, KeyInput};
 use avro_shared::config::ConfigWatcher;
-use avro_shared::{userdata, Config, UiLanguage};
+use avro_shared::{Config, UiLanguage, userdata};
 use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
 use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::TextServices::*;
-use windows_core::{implement, ComObject, IUnknownImpl, Interface, Ref, BOOL, GUID};
+use windows_core::{BOOL, ComObject, GUID, IUnknownImpl, Interface, Ref, implement};
 
 use crate::candidate::{self, Banner, CandidateWindow, Style};
 use crate::edit;
@@ -90,7 +90,11 @@ impl TextService {
     }
 
     fn cfg(&self) -> Config {
-        self.config.borrow().as_ref().map(|w| w.config().clone()).unwrap_or_default()
+        self.config
+            .borrow()
+            .as_ref()
+            .map(|w| w.config().clone())
+            .unwrap_or_default()
     }
 
     fn style(&self) -> Style {
@@ -167,7 +171,11 @@ impl TextService_Impl {
 
     /// Reload the config file if it changed (at most every two seconds).
     fn poll_config(&self, force: bool) {
-        let due = force || self.last_poll.get().is_none_or(|t| t.elapsed() > Duration::from_secs(2));
+        let due = force
+            || self
+                .last_poll
+                .get()
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(2));
         if !due {
             return;
         }
@@ -200,7 +208,11 @@ impl TextService_Impl {
     }
 
     fn save_choices(&self, force: bool) {
-        let due = force || self.last_save.get().is_none_or(|t| t.elapsed() > Duration::from_secs(60));
+        let due = force
+            || self
+                .last_save
+                .get()
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(60));
         if due {
             self.last_save.set(Some(Instant::now()));
             let _ = userdata::save_choices(self.engine.borrow_mut().memory_mut());
@@ -208,22 +220,35 @@ impl TextService_Impl {
     }
 
     fn update_preserved_key(&self, spec: &str) {
-        let Some(tm) = self.thread_mgr.borrow().clone() else { return };
-        let Ok(ksm) = tm.cast::<ITfKeystrokeMgr>() else { return };
+        let Some(tm) = self.thread_mgr.borrow().clone() else {
+            return;
+        };
+        let Ok(ksm) = tm.cast::<ITfKeystrokeMgr>() else {
+            return;
+        };
         let wanted = keys::parse_shortcut(spec);
         if wanted == self.preserved.get() {
             return;
         }
         unsafe {
             if let Some((vk, m)) = self.preserved.get() {
-                let pk = TF_PRESERVEDKEY { uVKey: vk, uModifiers: m };
+                let pk = TF_PRESERVEDKEY {
+                    uVKey: vk,
+                    uModifiers: m,
+                };
                 let _ = ksm.UnpreserveKey(&PRESERVED_TOGGLE, &pk);
             }
             self.preserved.set(None);
             if let Some((vk, m)) = wanted {
-                let pk = TF_PRESERVEDKEY { uVKey: vk, uModifiers: m };
+                let pk = TF_PRESERVEDKEY {
+                    uVKey: vk,
+                    uModifiers: m,
+                };
                 let desc = wide("Switch Bangla / English");
-                if ksm.PreserveKey(self.client_id.get(), &PRESERVED_TOGGLE, &pk, &desc).is_ok() {
+                if ksm
+                    .PreserveKey(self.client_id.get(), &PRESERVED_TOGGLE, &pk, &desc)
+                    .is_ok()
+                {
                     self.preserved.set(Some((vk, m)));
                 }
             }
@@ -267,7 +292,12 @@ impl TextService_Impl {
     fn update_candidates(&self) {
         let (show, roman, items, sel) = {
             let e = self.engine.borrow();
-            (e.show_candidates() && e.candidates().len() > 1, e.roman().to_string(), e.candidates().to_vec(), e.selected())
+            (
+                e.show_candidates() && e.candidates().len() > 1,
+                e.roman().to_string(),
+                e.candidates().to_vec(),
+                e.selected(),
+            )
         };
         let style = self.style();
         let anchor = self.anchor();
@@ -296,7 +326,11 @@ impl TextService_Impl {
         }
         let me = self.obj();
         let ctx = context.clone();
-        let flags = if sync { TF_ES_SYNC | TF_ES_READWRITE } else { TF_ES_ASYNCDONTCARE | TF_ES_READWRITE };
+        let flags = if sync {
+            TF_ES_SYNC | TF_ES_READWRITE
+        } else {
+            TF_ES_ASYNCDONTCARE | TF_ES_READWRITE
+        };
         let r = edit::request(context, self.client_id.get(), flags, move |ec| {
             let sink: ITfCompositionSink = me.to_interface();
             me.edit(ec, &ctx, &sink, commit, &preedit)
@@ -321,14 +355,21 @@ impl TextService_Impl {
         let comp = self.composition.borrow_mut().take();
         let ctx = self.composition_context.borrow_mut().take();
         self.hide_candidates();
-        let (Some(comp), Some(ctx)) = (comp, ctx) else { return };
+        let (Some(comp), Some(ctx)) = (comp, ctx) else {
+            return;
+        };
         let ctx2 = ctx.clone();
-        let r = edit::request(&ctx, self.client_id.get(), TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, move |ec| {
-            if let Some(t) = text {
-                set_text(ec, &ctx2, &comp, &t)?;
-            }
-            unsafe { comp.EndComposition(ec) }
-        });
+        let r = edit::request(
+            &ctx,
+            self.client_id.get(),
+            TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+            move |ec| {
+                if let Some(t) = text {
+                    set_text(ec, &ctx2, &comp, &t)?;
+                }
+                unsafe { comp.EndComposition(ec) }
+            },
+        );
         if let Err(e) = r {
             log::warn!("could not end composition: {e}");
         }
@@ -348,8 +389,14 @@ impl TextService_Impl {
     }
 
     fn on_mode_changed(&self) {
-        let Some(v) = self.current_mode_value() else { return };
-        let want = if v == MODE_ENGLISH { InputMode::English } else { InputMode::Bangla };
+        let Some(v) = self.current_mode_value() else {
+            return;
+        };
+        let want = if v == MODE_ENGLISH {
+            InputMode::English
+        } else {
+            InputMode::Bangla
+        };
         if self.engine.borrow().mode() == want {
             return;
         }
@@ -421,7 +468,8 @@ impl TextService {
                 set_text(ec, ctx, &c, preedit)?;
                 *self.composition.borrow_mut() = Some(c.clone());
                 *self.composition_context.borrow_mut() = Some(ctx.clone());
-                self.text_rect.set(text_ext(ec, ctx, &c).or(self.text_rect.get()));
+                self.text_rect
+                    .set(text_ext(ec, ctx, &c).or(self.text_rect.get()));
             }
         } else {
             let existing = self.composition.borrow_mut().take();
@@ -434,7 +482,12 @@ impl TextService {
         Ok(())
     }
 
-    fn start_composition(&self, ec: u32, ctx: &ITfContext, sink: &ITfCompositionSink) -> Option<ITfComposition> {
+    fn start_composition(
+        &self,
+        ec: u32,
+        ctx: &ITfContext,
+        sink: &ITfCompositionSink,
+    ) -> Option<ITfComposition> {
         unsafe {
             let ins: ITfInsertAtSelection = ctx.cast().ok()?;
             let range = ins.InsertTextAtSelection(ec, TF_IAS_QUERYONLY, &[]).ok()?;
@@ -450,7 +503,12 @@ impl TextService {
     }
 }
 
-fn set_text(ec: u32, ctx: &ITfContext, comp: &ITfComposition, text: &str) -> windows_core::Result<()> {
+fn set_text(
+    ec: u32,
+    ctx: &ITfContext,
+    comp: &ITfComposition,
+    text: &str,
+) -> windows_core::Result<()> {
     unsafe {
         let range = comp.GetRange()?;
         range.SetText(ec, 0, &wide(text))?;
@@ -459,7 +517,10 @@ fn set_text(ec: u32, ctx: &ITfContext, comp: &ITfComposition, text: &str) -> win
         end.Collapse(ec, TF_ANCHOR_END)?;
         let sel = [TF_SELECTION {
             range: ManuallyDrop::new(Some(end)),
-            style: TF_SELECTIONSTYLE { ase: TF_AE_NONE, fInterimChar: BOOL(0) },
+            style: TF_SELECTIONSTYLE {
+                ase: TF_AE_NONE,
+                fInterimChar: BOOL(0),
+            },
         }];
         let r = ctx.SetSelection(ec, &sel);
         for s in sel {
@@ -473,11 +534,15 @@ fn set_text(ec: u32, ctx: &ITfContext, comp: &ITfComposition, text: &str) -> win
 fn insert_plain(ec: u32, ctx: &ITfContext, text: &str) -> windows_core::Result<()> {
     unsafe {
         let ins: ITfInsertAtSelection = ctx.cast()?;
-        let range = ins.InsertTextAtSelection(ec, INSERT_TEXT_AT_SELECTION_FLAGS(0), &wide(text))?;
+        let range =
+            ins.InsertTextAtSelection(ec, INSERT_TEXT_AT_SELECTION_FLAGS(0), &wide(text))?;
         range.Collapse(ec, TF_ANCHOR_END)?;
         let sel = [TF_SELECTION {
             range: ManuallyDrop::new(Some(range)),
-            style: TF_SELECTIONSTYLE { ase: TF_AE_NONE, fInterimChar: BOOL(0) },
+            style: TF_SELECTIONSTYLE {
+                ase: TF_AE_NONE,
+                fInterimChar: BOOL(0),
+            },
         }];
         let r = ctx.SetSelection(ec, &sel);
         for s in sel {
@@ -531,27 +596,32 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                     }
                     if let Ok(ksm) = tm.cast::<ITfKeystrokeMgr>() {
                         if let Some((vk, m)) = self.preserved.take() {
-                            let pk = TF_PRESERVEDKEY { uVKey: vk, uModifiers: m };
+                            let pk = TF_PRESERVEDKEY {
+                                uVKey: vk,
+                                uModifiers: m,
+                            };
                             let _ = ksm.UnpreserveKey(&PRESERVED_TOGGLE, &pk);
                         }
                         let _ = ksm.UnadviseKeyEventSink(self.client_id.get());
                     }
                     if let Some(lb) = self.langbar.borrow_mut().take()
-                        && let Ok(mgr) = tm.cast::<ITfLangBarItemMgr>() {
-                            let item: ITfLangBarItemButton = lb.to_interface();
-                            let _ = mgr.RemoveItem(&item);
-                        }
+                        && let Ok(mgr) = tm.cast::<ITfLangBarItemMgr>()
+                    {
+                        let item: ITfLangBarItemButton = lb.to_interface();
+                        let _ = mgr.RemoveItem(&item);
+                    }
                 }
             }
             if let Some(comp) = self.mode_compartment.borrow_mut().take()
-                && self.mode_cookie.get() != TF_INVALID_COOKIE {
-                    if let Ok(src) = comp.cast::<ITfSource>() {
-                        unsafe {
-                            let _ = src.UnadviseSink(self.mode_cookie.get());
-                        }
+                && self.mode_cookie.get() != TF_INVALID_COOKIE
+            {
+                if let Ok(src) = comp.cast::<ITfSource>() {
+                    unsafe {
+                        let _ = src.UnadviseSink(self.mode_cookie.get());
                     }
-                    self.mode_cookie.set(TF_INVALID_COOKIE);
                 }
+                self.mode_cookie.set(TF_INVALID_COOKIE);
+            }
             *self.candidates.borrow_mut() = None;
             *self.banner.borrow_mut() = None;
             *self.composition.borrow_mut() = None;
@@ -563,7 +633,12 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
 }
 
 impl ITfTextInputProcessorEx_Impl for TextService_Impl {
-    fn ActivateEx(&self, ptim: Ref<ITfThreadMgr>, tid: u32, _flags: u32) -> windows_core::Result<()> {
+    fn ActivateEx(
+        &self,
+        ptim: Ref<ITfThreadMgr>,
+        tid: u32,
+        _flags: u32,
+    ) -> windows_core::Result<()> {
         guard("ActivateEx", || {
             LOG_INIT.call_once(|| avro_shared::logging::init("windows-tsf"));
             let tm = ptim.ok()?.clone();
@@ -579,7 +654,8 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             unsafe {
                 let src: ITfSource = tm.cast()?;
                 let sink: ITfThreadMgrEventSink = self.to_interface();
-                self.thread_mgr_cookie.set(src.AdviseSink(&ITfThreadMgrEventSink::IID, &sink)?);
+                self.thread_mgr_cookie
+                    .set(src.AdviseSink(&ITfThreadMgrEventSink::IID, &sink)?);
                 let fsink: ITfThreadFocusSink = self.to_interface();
                 if let Ok(c) = src.AdviseSink(&ITfThreadFocusSink::IID, &fsink) {
                     self.thread_focus_cookie.set(c);
@@ -591,19 +667,24 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
 
                 // Bangla/English mode shared by all applications.
                 if let Ok(gcm) = tm.GetGlobalCompartment()
-                    && let Ok(comp) = gcm.GetCompartment(&COMPARTMENT_MODE) {
-                        *self.mode_compartment.borrow_mut() = Some(comp.clone());
-                        if self.current_mode_value().is_none() {
-                            self.set_mode_value(MODE_BANGLA);
-                        }
-                        if let Ok(csrc) = comp.cast::<ITfSource>() {
-                            let csink: ITfCompartmentEventSink = self.to_interface();
-                            if let Ok(c) = csrc.AdviseSink(&ITfCompartmentEventSink::IID, &csink) {
-                                self.mode_cookie.set(c);
-                            }
+                    && let Ok(comp) = gcm.GetCompartment(&COMPARTMENT_MODE)
+                {
+                    *self.mode_compartment.borrow_mut() = Some(comp.clone());
+                    if self.current_mode_value().is_none() {
+                        self.set_mode_value(MODE_BANGLA);
+                    }
+                    if let Ok(csrc) = comp.cast::<ITfSource>() {
+                        let csink: ITfCompartmentEventSink = self.to_interface();
+                        if let Ok(c) = csrc.AdviseSink(&ITfCompartmentEventSink::IID, &csink) {
+                            self.mode_cookie.set(c);
                         }
                     }
-                let mode = if self.current_mode_value() == Some(MODE_ENGLISH) { InputMode::English } else { InputMode::Bangla };
+                }
+                let mode = if self.current_mode_value() == Some(MODE_ENGLISH) {
+                    InputMode::English
+                } else {
+                    InputMode::Bangla
+                };
                 let _ = self.engine.borrow_mut().set_mode(mode);
             }
 
@@ -614,7 +695,11 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 let host: &dyn ButtonHost = self;
                 let host: *const dyn ButtonHost = host as *const dyn ButtonHost;
                 let bangla = self.engine.borrow().mode() == InputMode::Bangla;
-                let button = ComObject::new(LangBarButton::new(host, bangla, cfg.ui.language == UiLanguage::Bangla));
+                let button = ComObject::new(LangBarButton::new(
+                    host,
+                    bangla,
+                    cfg.ui.language == UiLanguage::Bangla,
+                ));
                 if let Ok(mgr) = tm.cast::<ITfLangBarItemMgr>() {
                     let item: ITfLangBarItemButton = button.to_interface();
                     if mgr.AddItem(&item).is_ok() {
@@ -625,7 +710,8 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
 
             // Windows owned by this thread.
             let me = self.obj();
-            *self.candidates.borrow_mut() = CandidateWindow::new(Box::new(move |i| me.on_candidate_clicked(i)));
+            *self.candidates.borrow_mut() =
+                CandidateWindow::new(Box::new(move |i| me.on_candidate_clicked(i)));
             *self.banner.borrow_mut() = Banner::new();
             log::info!("activated (tid {tid})");
             Ok(())
@@ -645,7 +731,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnTestKeyDown(&self, _pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> windows_core::Result<BOOL> {
+    fn OnTestKeyDown(
+        &self,
+        _pic: Ref<ITfContext>,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> windows_core::Result<BOOL> {
         guard("OnTestKeyDown", || {
             self.poll_config(false);
             let fixed = !self.engine.borrow().is_phonetic();
@@ -654,18 +745,30 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnTestKeyUp(&self, _pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> windows_core::Result<BOOL> {
+    fn OnTestKeyUp(
+        &self,
+        _pic: Ref<ITfContext>,
+        wparam: WPARAM,
+        _lparam: LPARAM,
+    ) -> windows_core::Result<BOOL> {
         Ok(self.eaten.borrow().contains(&wparam.0).into())
     }
 
-    fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> windows_core::Result<BOOL> {
+    fn OnKeyDown(
+        &self,
+        pic: Ref<ITfContext>,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> windows_core::Result<BOOL> {
         guard("OnKeyDown", || {
             let fixed = !self.engine.borrow().is_phonetic();
             let key = keys::key_input(wparam, lparam, fixed);
             if !self.would_eat(&key) {
                 return Ok(BOOL(0));
             }
-            let Some(ctx) = pic.as_ref().cloned() else { return Ok(BOOL(0)) };
+            let Some(ctx) = pic.as_ref().cloned() else {
+                return Ok(BOOL(0));
+            };
             let result = self.engine.borrow_mut().process_key(&key);
             self.apply(&ctx, result.commit, true);
             self.save_choices(false);
@@ -676,11 +779,20 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnKeyUp(&self, _pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> windows_core::Result<BOOL> {
+    fn OnKeyUp(
+        &self,
+        _pic: Ref<ITfContext>,
+        wparam: WPARAM,
+        _lparam: LPARAM,
+    ) -> windows_core::Result<BOOL> {
         Ok(self.eaten.borrow_mut().remove(&wparam.0).into())
     }
 
-    fn OnPreservedKey(&self, _pic: Ref<ITfContext>, rguid: *const GUID) -> windows_core::Result<BOOL> {
+    fn OnPreservedKey(
+        &self,
+        _pic: Ref<ITfContext>,
+        rguid: *const GUID,
+    ) -> windows_core::Result<BOOL> {
         guard("OnPreservedKey", || {
             if !rguid.is_null() && unsafe { *rguid } == PRESERVED_TOGGLE {
                 self.do_toggle();
@@ -692,7 +804,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 }
 
 impl ITfCompositionSink_Impl for TextService_Impl {
-    fn OnCompositionTerminated(&self, _ecwrite: u32, _composition: Ref<ITfComposition>) -> windows_core::Result<()> {
+    fn OnCompositionTerminated(
+        &self,
+        _ecwrite: u32,
+        _composition: Ref<ITfComposition>,
+    ) -> windows_core::Result<()> {
         guard("OnCompositionTerminated", || {
             // The application ended our composition (e.g. a mouse click):
             // the text stays where it is; forget the word.
@@ -714,7 +830,11 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
         Ok(())
     }
 
-    fn OnSetFocus(&self, _focus: Ref<ITfDocumentMgr>, _prev: Ref<ITfDocumentMgr>) -> windows_core::Result<()> {
+    fn OnSetFocus(
+        &self,
+        _focus: Ref<ITfDocumentMgr>,
+        _prev: Ref<ITfDocumentMgr>,
+    ) -> windows_core::Result<()> {
         guard("ThreadMgr OnSetFocus", || {
             // Focus moved to another text field: finish the word there.
             if self.engine.borrow().is_composing() || self.composition.borrow().is_some() {

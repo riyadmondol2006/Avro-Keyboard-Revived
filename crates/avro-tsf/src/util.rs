@@ -1,6 +1,6 @@
 //! Small helpers.
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use windows::Win32::Foundation::E_FAIL;
 
@@ -16,7 +16,10 @@ pub fn wide_z(s: &str) -> Vec<u16> {
 
 /// Run `f`, turning a Rust panic into `E_FAIL`: a panic must never unwind
 /// into the application that loaded us.
-pub fn guard<T>(what: &str, f: impl FnOnce() -> windows_core::Result<T>) -> windows_core::Result<T> {
+pub fn guard<T>(
+    what: &str,
+    f: impl FnOnce() -> windows_core::Result<T>,
+) -> windows_core::Result<T> {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(r) => r,
         Err(e) => {
