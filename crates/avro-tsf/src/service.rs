@@ -205,7 +205,7 @@ impl TextService {
             .password_context
             .borrow()
             .as_ref()
-            .is_some_and(|p| p.as_raw() == ctx.as_raw());
+            .is_some_and(|p| same_object(p, ctx));
         !password && !keyboard_disabled(ctx)
     }
 
@@ -608,6 +608,15 @@ impl TextService_Impl {
             log::debug!("cannot read the input scope: {e}");
         }
     }
+}
+
+/// The same COM object (identity is the `IUnknown` pointer).
+fn same_object(a: &ITfContext, b: &ITfContext) -> bool {
+    a.as_raw() == b.as_raw()
+        || matches!(
+            (a.cast::<IUnknown>(), b.cast::<IUnknown>()),
+            (Ok(x), Ok(y)) if x == y
+        )
 }
 
 /// The application turned the keyboard off for this context, or it is an
@@ -1158,11 +1167,8 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
         })
     }
 
-    fn OnPushContext(&self, pic: Ref<ITfContext>) -> windows_core::Result<()> {
-        guard("OnPushContext", || {
-            self.check_password_field(pic.as_ref().cloned());
-            Ok(())
-        })
+    fn OnPushContext(&self, _pic: Ref<ITfContext>) -> windows_core::Result<()> {
+        Ok(())
     }
 
     fn OnPopContext(&self, _pic: Ref<ITfContext>) -> windows_core::Result<()> {
