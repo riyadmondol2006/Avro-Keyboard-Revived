@@ -97,6 +97,8 @@ pub struct UiSettings {
     pub top_bar_compact: bool,
     /// Windows: start the floating bar when the user signs in.
     pub start_with_windows: bool,
+    /// The floating bar's one-time "click here to switch" hint was shown.
+    pub top_bar_hint_shown: bool,
     /// Where the user dragged the bar (screen pixels); empty = default
     /// place above the taskbar.
     pub top_bar_position: Option<[i32; 2]>,
@@ -119,6 +121,7 @@ impl Default for UiSettings {
             show_top_bar: true,
             top_bar_compact: false,
             start_with_windows: true,
+            top_bar_hint_shown: false,
             top_bar_position: None,
         }
     }
