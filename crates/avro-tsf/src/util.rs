@@ -105,3 +105,11 @@ pub fn variant_as_i4(v: &VARIANT) -> Option<i32> {
         (inner.vt == VT_I4).then_some(inner.Anonymous.lVal)
     }
 }
+
+/// `CoTaskMemFree` from ole32.dll. The `windows` crate binds it to
+/// combase.dll, which Windows 7 does not have (a call there would end the
+/// program being typed in); ole32.dll has it on every Windows version.
+pub unsafe fn co_task_mem_free(p: *const core::ffi::c_void) {
+    windows_core::link!("ole32.dll" "system" fn CoTaskMemFree(pv: *const core::ffi::c_void));
+    unsafe { CoTaskMemFree(p) }
+}

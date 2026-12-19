@@ -25,7 +25,6 @@ use avro_core::{Engine, KeyCode, KeyInput};
 use avro_shared::config::ConfigWatcher;
 use avro_shared::{Config, UiLanguage, userdata};
 use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
-use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::System::Variant::{VARIANT, VT_UNKNOWN};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -704,7 +703,7 @@ fn is_password_field(ec: u32, ctx: &ITfContext) -> bool {
         let password = std::slice::from_raw_parts(list, count as usize)
             .iter()
             .any(|s| *s == IS_PASSWORD || *s == IS_NUMERIC_PASSWORD);
-        CoTaskMemFree(Some(list as *const _));
+        crate::util::co_task_mem_free(list as *const _);
         password
     }
 }
