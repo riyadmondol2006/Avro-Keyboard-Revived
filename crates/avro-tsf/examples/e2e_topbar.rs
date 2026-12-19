@@ -144,12 +144,17 @@ mod win {
         }
     }
 
-    /// Low word of the keyboard layout of the window's thread (its language).
-    fn keyboard_language(hwnd: HWND) -> u16 {
+    /// The keyboard id (HKL) of the window's thread: the low half is its
+    /// language, the high half the layout underneath.
+    fn keyboard_id(hwnd: HWND) -> u32 {
         unsafe {
             let tid = GetWindowThreadProcessId(hwnd, None);
-            (GetKeyboardLayout(tid).0 as usize & 0xffff) as u16
+            GetKeyboardLayout(tid).0 as usize as u32
         }
+    }
+
+    fn keyboard_language(hwnd: HWND) -> u16 {
+        (keyboard_id(hwnd) & 0xffff) as u16
     }
 
     /// Screen point inside the bar's বাংলা / English button (right of the
@@ -252,10 +257,7 @@ mod win {
             }
             sleep(Duration::from_millis(800));
         }
-        println!(
-            "Notepad's keyboard language: {:04x}",
-            keyboard_language(main)
-        );
+        println!("Notepad's keyboard: {:08x}", keyboard_id(main));
 
         type_ascii("ok ");
         sleep(Duration::from_millis(600));
@@ -269,8 +271,8 @@ mod win {
         let focus_kept = unsafe { GetForegroundWindow() } == main;
         println!("Notepad still has the focus after the click: {focus_kept}");
         println!(
-            "Notepad's keyboard language after the click: {:04x}",
-            keyboard_language(main)
+            "Notepad's keyboard after the click: {:08x}",
+            keyboard_id(main)
         );
         type_ascii("ami ");
         sleep(Duration::from_millis(800));

@@ -281,7 +281,7 @@ fn is_bangla_language(lang: u16) -> bool {
 
 /// Make the Avro keyboard the active keyboard (adding it to the user's
 /// keyboards first if needed). Returns false if that is impossible.
-fn activate_avro_keyboard(foreground: HWND) -> bool {
+fn activate_avro_keyboard(bar: HWND, foreground: HWND) -> bool {
     unsafe {
         let Ok(profiles) = CoCreateInstance::<_, ITfInputProcessorProfiles>(
             &CLSID_TF_InputProcessorProfiles,
@@ -310,9 +310,35 @@ fn activate_avro_keyboard(foreground: HWND) -> bool {
         };
         // Windows 8 and later: one keyboard for all programs.
         if !register::is_windows7_or_older() && activate_profile_for_session(lang, &profile) {
+            refocus(bar, foreground);
             return true;
         }
         request_language(foreground, lang)
+    }
+}
+
+/// The full keyboard id (HKL) of a window's thread, for the log.
+fn window_hkl(hwnd: HWND) -> u32 {
+    unsafe {
+        let tid = GetWindowThreadProcessId(hwnd, None);
+        GetKeyboardLayout(tid).0 as usize as u32
+    }
+}
+
+/// Windows applies a session-wide keyboard switch to a window when it next
+/// gets the focus (its own language menu takes the focus for a moment too):
+/// give the focus to the bar for an instant and back.
+fn refocus(bar: HWND, window: HWND) {
+    if window.0.is_null() || bar.0.is_null() {
+        return;
+    }
+    unsafe {
+        let took = SetForegroundWindow(bar).as_bool();
+        let back = SetForegroundWindow(window).as_bool();
+        log::info!(
+            "refocused the window (away: {took}, back: {back}); its keyboard: {:08x}",
+            window_hkl(window)
+        );
     }
 }
 
@@ -1171,7 +1197,8 @@ fn set_bangla(hwnd: HWND, bangla: bool) {
     );
     if bangla && !keyboard_bangla {
         let fg = unsafe { GetForegroundWindow() };
-        if !activate_avro_keyboard(fg) {
+        log::info!("the window's keyboard: {:08x}", window_hkl(fg));
+        if !activate_avro_keyboard(hwnd, fg) {
             log::warn!("could not turn the Avro keyboard on");
             // Not installed properly: the settings window explains and
             // offers a one-click fix.
@@ -1216,24 +1243,24 @@ fn check_activation(hwnd: HWND) {
     if fg.0.is_null() {
         return;
     }
-    let lang = unsafe {
-        let tid = GetWindowThreadProcessId(fg, None);
-        (GetKeyboardLayout(tid).0 as usize & 0xffff) as u16
-    };
+    let hkl = window_hkl(fg);
+    let lang = (hkl & 0xffff) as u16;
     let done = if is_bangla_language(lang) {
-        log::info!("the Bangla keyboard is on");
+        log::info!("the Bangla keyboard is on ({hkl:08x})");
         true
     } else if tries == 1 && !register::is_windows7_or_older() {
-        log::info!("keyboard language is still {lang:04x}: asking Windows again");
-        if let Some((l, p)) = enabled_avro_profile() {
-            activate_profile_for_session(l, &p);
+        log::info!("the window's keyboard is still {hkl:08x}: asking Windows again");
+        if let Some((l, p)) = enabled_avro_profile()
+            && activate_profile_for_session(l, &p)
+        {
+            refocus(hwnd, fg);
         }
         unsafe {
             SetTimer(Some(hwnd), TIMER_ACTIVATION, 1200, None);
         }
         false
     } else {
-        log::info!("keyboard language is {lang:04x}: asking the window to switch");
+        log::info!("the window's keyboard is {hkl:08x}: asking the window to switch");
         let l = enabled_avro_profile().map_or(LANGID_BN_BD, |(l, _)| l);
         request_language(fg, l);
         true
