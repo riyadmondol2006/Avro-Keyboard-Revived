@@ -55,25 +55,21 @@ pub fn how_to_switch() -> (&'static str, &'static str) {
 /// macOS the system's own indicator (top bar / menu bar) shows the mode.
 pub const HAS_TOP_BAR: bool = cfg!(target_os = "windows");
 
-/// Start the floating bar (if `show` and it is not running) or close it.
-pub fn sync_top_bar(show: bool) {
+/// Start the floating bar's process if the settings want it, or tell the
+/// running one to match them. It also listens for the Bangla / English key.
+pub fn sync_top_bar(config: &avro_shared::Config) {
     #[cfg(target_os = "windows")]
     {
-        if show {
-            if !avro_tsf::topbar::is_running() {
-                match std::env::current_exe() {
-                    Ok(exe) => {
-                        if let Err(e) = std::process::Command::new(exe).arg("--topbar").spawn() {
-                            log::warn!("could not start the floating bar: {e}");
-                        }
-                    }
-                    Err(e) => log::warn!("could not start the floating bar: {e}"),
-                }
+        if avro_tsf::topbar::is_running() {
+            avro_tsf::topbar::settings_changed();
+        } else if avro_tsf::topbar::is_wanted(config) {
+            let started = std::env::current_exe()
+                .and_then(|exe| std::process::Command::new(exe).arg("--topbar").spawn());
+            if let Err(e) = started {
+                log::warn!("could not start the floating bar: {e}");
             }
-        } else {
-            avro_tsf::topbar::close_running();
         }
     }
     #[cfg(not(target_os = "windows"))]
-    let _ = show;
+    let _ = config;
 }

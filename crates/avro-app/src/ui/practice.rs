@@ -2,8 +2,8 @@
 //! English letters, see Bangla, copy it).
 
 use avro_core::PHONETIC_LAYOUT_ID;
-use iced::widget::{button, column, container, row, text_input};
-use iced::{Alignment, Element, Length};
+use iced::widget::{column, container, text_input};
+use iced::{Element, Length};
 
 use super::strings as s;
 use super::style::{self, NoticeKind};
@@ -20,36 +20,30 @@ pub const EXAMPLES: [&str; 4] = [
 
 pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
     let mode = app.learn_mode;
+    let tab = |label, m| (ui.t(label), mode == m, Message::LearnMode(m));
     let tabs = w::segments(
         ui,
-        vec![
-            (
-                s::LEARN_LESSONS,
-                mode == LearnMode::Lessons,
-                Message::LearnMode(LearnMode::Lessons),
-            ),
-            (
-                s::LEARN_FREE,
-                mode == LearnMode::Free,
-                Message::LearnMode(LearnMode::Free),
-            ),
+        [
+            tab(s::LEARN_LESSONS, LearnMode::Lessons),
+            tab(s::LEARN_FREE, LearnMode::Free),
         ],
     );
-    let mut col = column![w::h1(ui, ui.t(s::NAV_PRACTICE)), tabs].spacing(ui.gap(18.0));
+    let mut parts = vec![tabs];
     match mode {
         LearnMode::Lessons => {
             if let Some(name) = fixed_layout_name(app, ui) {
-                col = col.push(w::notice(
+                parts.push(w::notice(
                     ui,
                     NoticeKind::Info,
                     ui.fill(s::LESSON_PHONETIC_ONLY, &[&name]),
                     None,
                 ));
             }
-            col.push(lessons::view(app, ui)).into()
+            parts.push(lessons::view(app, ui));
         }
-        LearnMode::Free => free(app, ui, col),
+        LearnMode::Free => free(app, ui, &mut parts),
     }
+    w::page(ui, s::NAV_PRACTICE, parts)
 }
 
 /// Name of the fixed keyboard in use, if not Avro Phonetic.
@@ -64,38 +58,23 @@ fn fixed_layout_name(app: &App, ui: Ui) -> Option<String> {
         .map(|l| typing::display_name(ui, l))
 }
 
-fn free<'a>(
-    app: &'a App,
-    ui: Ui,
-    mut col: iced::widget::Column<'a, Message>,
-) -> Element<'a, Message> {
-    col = col.push(w::muted(ui, ui.t(s::PRACTICE_INTRO)));
-    if let Some(note) = layout_note(app, ui) {
-        col = col.push(note);
-    }
-    col = col.push(practice_box(app, ui));
-
-    let chips = EXAMPLES.iter().fold(row![].spacing(ui.gap(12.0)), |r, ex| {
-        r.push(
-            button(w::bold(*ex, ui.body()))
-                .padding([ui.gap(10.0), ui.gap(20.0)])
-                .style(style::chip_button(ui.c))
-                .on_press(Message::PracticeExample(ex)),
-        )
-    });
-    col = col.push(
-        column![
-            w::bold(ui.t(s::PRACTICE_EXAMPLES), ui.body()).color(ui.c.text),
-            chips.wrap().vertical_spacing(ui.gap(12.0))
-        ]
-        .spacing(ui.gap(10.0)),
-    );
-    col = col.push(w::link(
+fn free<'a>(app: &'a App, ui: Ui, parts: &mut Vec<Element<'a, Message>>) {
+    parts.extend(layout_note(app, ui));
+    parts.push(practice_box(app, ui));
+    let examples = EXAMPLES
+        .iter()
+        .map(|ex| w::secondary(ui, *ex, Some(Message::PracticeExample(ex))))
+        .collect();
+    parts.push(w::section(
+        ui,
+        ui.t(s::PRACTICE_EXAMPLES),
+        w::buttons(ui, examples),
+    ));
+    parts.push(w::link(
         ui,
         ui.t(s::PRACTICE_SEE_RULES),
-        Message::Nav(super::Page::Help),
+        Message::Nav(super::Page::Rules),
     ));
-    col.into()
 }
 
 /// Notes about the current typing style, if it is not plain phonetic.
@@ -126,61 +105,48 @@ fn layout_note<'a>(app: &'a App, ui: Ui) -> Option<Element<'a, Message>> {
 /// welcome guide.
 pub fn practice_box(app: &App, ui: Ui) -> Element<'_, Message> {
     let p = &app.practice;
+    let shown = if p.input.is_empty() {
+        ui.t(s::PRACTICE_PLACEHOLDER)
+    } else {
+        &p.input
+    };
     let input = column![
-        w::bold(ui.t(s::PRACTICE_INPUT_LABEL), ui.body()).color(ui.c.text),
+        w::body(ui, ui.t(s::PRACTICE_INPUT_LABEL)),
         text_input(ui.t(s::PRACTICE_PLACEHOLDER), &p.input)
             .id(PRACTICE_INPUT)
             .on_input(Message::PracticeInput)
-            .size(ui.body() * 1.3)
-            .font(w::font_for(
-                if p.input.is_empty() {
-                    ui.t(s::PRACTICE_PLACEHOLDER)
-                } else {
-                    &p.input
-                },
-                false,
-            ))
-            .padding(ui.gap(14.0))
+            .size(ui.body() * 1.2)
+            .font(w::font_for(shown, false))
+            .padding([ui.gap(11.0), ui.gap(14.0)])
             .style(style::input(ui.c)),
     ]
-    .spacing(ui.gap(8.0));
+    .spacing(ui.gap(6.0));
     let output_text = if p.output.trim().is_empty() {
-        w::txt(ui.t(s::PRACTICE_OUTPUT_EMPTY), ui.body()).color(ui.c.muted)
+        w::muted(ui, ui.t(s::PRACTICE_OUTPUT_EMPTY))
     } else {
         w::txt(p.output.as_str(), ui.huge()).color(ui.c.text)
     };
     let output = container(output_text)
-        .padding(ui.gap(20.0))
+        .padding([ui.gap(14.0), ui.gap(18.0)])
         .width(Length::Fill)
-        .height(Length::Shrink)
-        .align_y(Alignment::Center)
-        .style(style::output_box(ui.c));
+        .style(style::tint(ui.c));
     let has_output = !p.output.trim().is_empty();
-    let buttons = row![
-        w::primary(
-            ui,
-            ui.t(s::PRACTICE_COPY),
-            has_output.then_some(Message::PracticeCopy)
-        ),
-        w::secondary(
-            ui,
-            ui.t(s::PRACTICE_CLEAR),
-            (!p.input.is_empty()).then_some(Message::PracticeClear)
-        ),
-    ]
-    .spacing(ui.gap(14.0))
-    .wrap()
-    .vertical_spacing(ui.gap(12.0));
-    let mut col = column![
-        input,
-        column![
-            w::bold(ui.t(s::PRACTICE_OUTPUT_LABEL), ui.body()).color(ui.c.text),
-            output
-        ]
-        .spacing(ui.gap(8.0)),
-        buttons,
-    ]
-    .spacing(ui.gap(16.0));
+    let buttons = w::buttons(
+        ui,
+        vec![
+            w::primary(
+                ui,
+                ui.t(s::PRACTICE_COPY),
+                has_output.then_some(Message::PracticeCopy),
+            ),
+            w::secondary(
+                ui,
+                ui.t(s::PRACTICE_CLEAR),
+                (!p.input.is_empty()).then_some(Message::PracticeClear),
+            ),
+        ],
+    );
+    let mut col = column![input, output, buttons].spacing(ui.gap(14.0));
     if p.copied {
         let msg = if cfg!(target_os = "macos") {
             s::PRACTICE_COPIED_MAC
@@ -189,5 +155,5 @@ pub fn practice_box(app: &App, ui: Ui) -> Element<'_, Message> {
         };
         col = col.push(w::notice(ui, NoticeKind::Ok, ui.t(msg), None));
     }
-    col.into()
+    w::card(ui, col)
 }

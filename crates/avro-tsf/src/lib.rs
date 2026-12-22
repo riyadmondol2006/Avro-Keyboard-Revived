@@ -18,19 +18,29 @@
 pub mod guids;
 
 #[cfg(windows)]
+mod bar_look;
+#[cfg(windows)]
 mod candidate;
 #[cfg(windows)]
 mod edit;
 #[cfg(windows)]
 mod factory;
 #[cfg(windows)]
+mod hotkey;
+#[cfg(windows)]
 mod keys;
 #[cfg(windows)]
 mod langbar;
 #[cfg(windows)]
+mod menu;
+#[cfg(windows)]
+mod paint;
+#[cfg(windows)]
 pub mod register;
 #[cfg(windows)]
 mod service;
+#[cfg(all(windows, feature = "shots"))]
+pub mod shots;
 #[cfg(windows)]
 pub mod topbar;
 #[cfg(windows)]

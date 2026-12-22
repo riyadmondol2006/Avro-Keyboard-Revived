@@ -37,9 +37,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows_core::{BOOL, ComObject, GUID, IUnknown, IUnknownImpl, Interface, Ref, implement};
 
-use crate::candidate::{self, Banner, CandidateWindow, Style};
+use crate::candidate::{self, Banner, CandidateWindow, Sign, Style};
 use crate::edit;
-use crate::guids::{COMPARTMENT_MODE, COMPARTMENT_RELOAD, PRESERVED_TOGGLE};
+use crate::guids::{
+    COMPARTMENT_ACTIVE, COMPARTMENT_MODE, COMPARTMENT_RELOAD, PRESERVED_OUTPUT, PRESERVED_TOGGLE,
+};
 use crate::keys;
 use crate::langbar::{ButtonHost, LangBarButton};
 use crate::util::{LogLimit, guard, variant_as_i4, variant_i4, warn_limited, wide};
@@ -66,6 +68,12 @@ impl UiPrefs {
         }
     }
 }
+
+/// Our shortcuts: their ids and the names Windows shows.
+const PRESERVED_KEYS: [(GUID, &str); 2] = [
+    (PRESERVED_TOGGLE, "Switch Bangla / English"),
+    (PRESERVED_OUTPUT, "Switch Unicode / Bijoy output"),
+];
 
 /// Values of [`COMPARTMENT_MODE`]. Empty (never set) means Bangla.
 pub(crate) const MODE_ENGLISH: i32 = 0;
@@ -138,6 +146,7 @@ pub struct TextService {
     thread_focus_cookie: Cell<u32>,
     mode_cookie: Cell<u32>,
     mode_compartment: RefCell<Option<ITfCompartment>>,
+    active_compartment: RefCell<Option<ITfCompartment>>,
     reload_cookie: Cell<u32>,
     reload_compartment: RefCell<Option<ITfCompartment>>,
     composition: RefCell<Option<ITfComposition>>,
@@ -150,7 +159,9 @@ pub struct TextService {
     candidates: RefCell<Option<CandidateWindow>>,
     banner: RefCell<Option<Banner>>,
     langbar: RefCell<Option<ComObject<LangBarButton>>>,
-    preserved: Cell<Option<(u32, u32)>>,
+    /// Our two shortcuts (key and modifiers), in the order of
+    /// [`PRESERVED_KEYS`].
+    preserved: Cell<[Option<(u32, u32)>; 2]>,
     eaten: RefCell<HashSet<usize>>,
     text_rect: Cell<Option<RECT>>,
     /// The focused text field asks for a password (see
@@ -170,6 +181,7 @@ impl TextService {
             thread_focus_cookie: Cell::new(TF_INVALID_COOKIE),
             mode_cookie: Cell::new(TF_INVALID_COOKIE),
             mode_compartment: RefCell::new(None),
+            active_compartment: RefCell::new(None),
             reload_cookie: Cell::new(TF_INVALID_COOKIE),
             reload_compartment: RefCell::new(None),
             composition: RefCell::new(None),
@@ -182,7 +194,7 @@ impl TextService {
             candidates: RefCell::new(None),
             banner: RefCell::new(None),
             langbar: RefCell::new(None),
-            preserved: Cell::new(None),
+            preserved: Cell::new([None; 2]),
             eaten: RefCell::new(HashSet::new()),
             text_rect: Cell::new(None),
             password_context: RefCell::new(None),
@@ -346,16 +358,17 @@ impl TextService_Impl {
             userdata::refresh_choices(self.engine.borrow_mut().memory_mut());
         }
         if changed {
-            let Some((prefs, shortcut)) = self.config.borrow().as_ref().map(|w| {
+            let Some((prefs, shortcuts)) = self.config.borrow().as_ref().map(|w| {
+                let ui = &w.config().ui;
                 (
                     UiPrefs::new(w.config()),
-                    w.config().ui.toggle_shortcut.clone(),
+                    [&ui.toggle_shortcut, &ui.output_shortcut].map(|s| keys::parse_shortcut(s)),
                 )
             }) else {
                 return;
             };
             let old = self.ui.replace(prefs);
-            self.update_preserved_key(&shortcut);
+            self.update_preserved_keys(shortcuts);
             if old.style.bangla_ui != prefs.style.bangla_ui {
                 self.refresh_langbar();
             }
@@ -374,40 +387,40 @@ impl TextService_Impl {
         }
     }
 
-    fn update_preserved_key(&self, spec: &str) {
+    /// Tell Windows which shortcuts are ours (`None` = none).
+    fn update_preserved_keys(&self, wanted: [Option<(u32, u32)>; 2]) {
         let Some(tm) = self.thread_mgr.borrow().clone() else {
             return;
         };
         let Ok(ksm) = tm.cast::<ITfKeystrokeMgr>() else {
             return;
         };
-        let wanted = keys::parse_shortcut(spec);
-        if wanted == self.preserved.get() {
+        let mut have = self.preserved.get();
+        if wanted == have {
             return;
         }
-        unsafe {
-            if let Some((vk, m)) = self.preserved.get() {
-                let pk = TF_PRESERVEDKEY {
-                    uVKey: vk,
-                    uModifiers: m,
-                };
-                let _ = ksm.UnpreserveKey(&PRESERVED_TOGGLE, &pk);
+        let key = |(vk, m): (u32, u32)| TF_PRESERVEDKEY {
+            uVKey: vk,
+            uModifiers: m,
+        };
+        for (i, (id, name)) in PRESERVED_KEYS.iter().enumerate() {
+            if wanted[i] == have[i] {
+                continue;
             }
-            self.preserved.set(None);
-            if let Some((vk, m)) = wanted {
-                let pk = TF_PRESERVEDKEY {
-                    uVKey: vk,
-                    uModifiers: m,
-                };
-                let desc = wide("Switch Bangla / English");
-                if ksm
-                    .PreserveKey(self.client_id.get(), &PRESERVED_TOGGLE, &pk, &desc)
-                    .is_ok()
+            unsafe {
+                if let Some(old) = have[i].take() {
+                    let _ = ksm.UnpreserveKey(id, &key(old));
+                }
+                if let Some(new) = wanted[i]
+                    && ksm
+                        .PreserveKey(self.client_id.get(), id, &key(new), &wide(name))
+                        .is_ok()
                 {
-                    self.preserved.set(Some((vk, m)));
+                    have[i] = Some(new);
                 }
             }
         }
+        self.preserved.set(have);
     }
 
     fn current_mode_value(&self) -> Option<i32> {
@@ -558,21 +571,49 @@ impl TextService_Impl {
         unsafe { GetWindowThreadProcessId(GetForegroundWindow(), None) == GetCurrentThreadId() }
     }
 
+    /// Tell the floating bar that this thread uses the Avro keyboard, or no
+    /// longer does (see [`COMPARTMENT_ACTIVE`]).
+    fn announce_active(&self, active: bool) {
+        let Some(c) = self.active_compartment.borrow().clone() else {
+            return;
+        };
+        let me = unsafe { GetCurrentThreadId() } as i32;
+        unsafe {
+            let known = c.GetValue().ok().and_then(|v| variant_as_i4(&v));
+            // Another program may have taken over already: leave that alone.
+            let new = match (active, known == Some(me)) {
+                (true, false) => me,
+                (false, true) => 0,
+                _ => return,
+            };
+            if let Err(e) = c.SetValue(self.client_id.get(), &variant_i4(new)) {
+                log::debug!("could not announce the keyboard: {e}");
+            }
+        }
+    }
+
     fn show_mode_banner(&self) {
-        let ui = self.ui.get();
+        if self.ui.get().show_mode_banner {
+            self.show_sign(match self.engine.borrow().mode() {
+                InputMode::Bangla => Sign::Bangla,
+                InputMode::English => Sign::English,
+            });
+        }
+    }
+
+    fn show_sign(&self, sign: Sign) {
         // Only the program being typed in shows it, not every program at
         // once.
-        if !ui.show_mode_banner || !self.has_focus() {
+        if !self.has_focus() {
             return;
         }
-        let bangla = self.engine.borrow().mode() == InputMode::Bangla;
-        let text = if bangla { "বাংলা" } else { "English" };
+        let ui = self.ui.get();
         let anchor = self.anchor();
         if self.banner.borrow().is_none() {
             *self.banner.borrow_mut() = Banner::new();
         }
         if let Some(b) = self.banner.borrow().as_ref() {
-            b.show(text, anchor, ui.style.high_contrast);
+            b.show(sign, anchor, ui.style.high_contrast);
         }
     }
 
@@ -609,6 +650,30 @@ impl TextService_Impl {
             self.refresh_langbar();
             self.show_mode_banner();
         }
+    }
+
+    /// Shift+F12, as in the original Avro: Unicode or old Bijoy (ANSI)
+    /// output, for every program. Always says what it did, because Bijoy
+    /// text is unreadable without its fonts.
+    fn toggle_output(&self) {
+        self.finish_composition();
+        let on = !self.engine.borrow().settings().output_bijoy;
+        if let Err(e) = Config::update(|c| c.typing.output_bijoy = on) {
+            log::warn!("could not save the output setting: {e}");
+            return;
+        }
+        self.poll_config(true);
+        let reload = self.reload_compartment.borrow().clone();
+        if let Some(c) = reload {
+            // Any value different from the last one wakes every program.
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.as_millis() as i32);
+            unsafe {
+                let _ = c.SetValue(self.client_id.get(), &variant_i4(stamp));
+            }
+        }
+        self.show_sign(if on { Sign::BijoyOn } else { Sign::BijoyOff });
     }
 
     fn on_candidate_clicked(&self, index: usize) {
@@ -891,6 +956,9 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
         guard("Deactivate", || {
             self.finish_composition();
             self.save_choices(true);
+            self.announce_active(false);
+            self.active_compartment.borrow_mut().take();
+            keys::forget_held_key();
             let tm = self.thread_mgr.borrow_mut().take();
             if let Some(tm) = tm {
                 unsafe {
@@ -903,12 +971,14 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                         }
                     }
                     if let Ok(ksm) = tm.cast::<ITfKeystrokeMgr>() {
-                        if let Some((vk, m)) = self.preserved.take() {
-                            let pk = TF_PRESERVEDKEY {
-                                uVKey: vk,
-                                uModifiers: m,
-                            };
-                            let _ = ksm.UnpreserveKey(&PRESERVED_TOGGLE, &pk);
+                        for (i, k) in self.preserved.take().into_iter().enumerate() {
+                            if let Some((vk, m)) = k {
+                                let pk = TF_PRESERVEDKEY {
+                                    uVKey: vk,
+                                    uModifiers: m,
+                                };
+                                let _ = ksm.UnpreserveKey(&PRESERVED_KEYS[i].0, &pk);
+                            }
                         }
                         let _ = ksm.UnadviseKeyEventSink(self.client_id.get());
                     }
@@ -994,6 +1064,11 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                         if let Ok(c) = csrc.AdviseSink(&ITfCompartmentEventSink::IID, &csink) {
                             self.mode_cookie.set(c);
                         }
+                    }
+                    *self.active_compartment.borrow_mut() =
+                        gcm.GetCompartment(&COMPARTMENT_ACTIVE).ok();
+                    if self.has_focus() {
+                        self.announce_active(true);
                     }
                     if let Ok(rcomp) = gcm.GetCompartment(&COMPARTMENT_RELOAD)
                         && let Ok(rsrc) = rcomp.cast::<ITfSource>()
@@ -1155,8 +1230,24 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         rguid: *const GUID,
     ) -> windows_core::Result<BOOL> {
         guard("OnPreservedKey", || {
-            if !rguid.is_null() && unsafe { *rguid } == PRESERVED_TOGGLE {
-                self.do_toggle();
+            if rguid.is_null() {
+                return Ok(BOOL(0));
+            }
+            let id = unsafe { *rguid };
+            let [toggle, output] = self.preserved.get();
+            let repeat = |key: Option<(u32, u32)>| key.is_some_and(|(vk, _)| keys::is_repeat(vk));
+            if id == PRESERVED_TOGGLE {
+                if !repeat(toggle) {
+                    self.do_toggle();
+                }
+                return Ok(BOOL(1));
+            }
+            // Only while typing Bangla: in English mode Shift+F12 belongs to
+            // the program (it saves in Word).
+            if id == PRESERVED_OUTPUT && self.engine.borrow().mode() == InputMode::Bangla {
+                if !repeat(output) {
+                    self.toggle_output();
+                }
                 return Ok(BOOL(1));
             }
             Ok(BOOL(0))
@@ -1222,6 +1313,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
 impl ITfThreadFocusSink_Impl for TextService_Impl {
     fn OnSetThreadFocus(&self) -> windows_core::Result<()> {
         guard("OnSetThreadFocus", || {
+            self.announce_active(true);
             if self.engine.borrow().is_composing() {
                 self.update_candidates();
             }
@@ -1231,6 +1323,7 @@ impl ITfThreadFocusSink_Impl for TextService_Impl {
 
     fn OnKillThreadFocus(&self) -> windows_core::Result<()> {
         guard("OnKillThreadFocus", || {
+            self.announce_active(false);
             self.hide_candidates();
             Ok(())
         })

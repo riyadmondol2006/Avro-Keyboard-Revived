@@ -25,7 +25,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # An Intel Mac: the Apple Silicon ones are often all taken. The Mac
+        # app itself is built on Apple Silicon, for both (release.yml).
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
@@ -68,7 +70,7 @@ jobs:
       - name: Build text service and settings app for Windows 7+
         shell: pwsh
         run: |
-          cargo +nightly-2026-12-10 build --release -Z build-std --target x86_64-win7-windows-msvc -p avro-tsf --lib --example e2e_notepad --example e2e_topbar --example switch_probe
+          cargo +nightly-2026-12-10 build --release -Z build-std --target x86_64-win7-windows-msvc -p avro-tsf --lib --example e2e_notepad --example e2e_topbar --example shots --features shots
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +nightly-2026-12-10 build --release -Z build-std --target i686-win7-windows-msvc -p avro-tsf -p avro-app
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -94,13 +96,21 @@ jobs:
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
       - name: Type in Notepad
         run: target\x86_64-win7-windows-msvc\release\examples\e2e_notepad.exe
-      - name: Which keyboard switch works here (diagnostic)
-        continue-on-error: true
-        run: target\x86_64-win7-windows-msvc\release\examples\switch_probe.exe
-      - name: Floating bar (one click switches; memory and CPU)
+      - name: Pictures of our small windows
         shell: pwsh
         run: |
+          foreach ($dpi in 96, 144) {
+            target\x86_64-win7-windows-msvc\release\examples\shots.exe "pictures\$dpi" $dpi
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Floating bar (clicks and keys switch; memory and CPU)
+        shell: pwsh
+        run: |
+          Copy-Item packaging\windows\shot.ps1 pictures
+          $env:AVRO_E2E_SHOTS = "$PWD\pictures"
           $exe = "$PWD\target\x86_64-win7-windows-msvc\release\avro-keyboard-revived.exe"
+          target\x86_64-win7-windows-msvc\release\examples\e2e_topbar.exe $exe f12-first
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           target\x86_64-win7-windows-msvc\release\examples\e2e_topbar.exe $exe
           $code = $LASTEXITCODE
           $p = Get-Process avro-keyboard-revived -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -115,6 +125,26 @@ jobs:
             $code = 1
           }
           exit $code
+      - name: Pictures of the settings window
+        if: always()
+        shell: pwsh
+        run: |
+          $exe = "$PWD\target\x86_64-win7-windows-msvc\release\avro-keyboard-revived.exe"
+          $config = "$env:APPDATA\Avro Keyboard Revived\config.toml"
+          foreach ($name in "welcome", "home") {
+            $p = Start-Process $exe -PassThru
+            Start-Sleep -Seconds 8
+            pictures\shot.ps1 "settings-$name"
+            Stop-Process -Id $p.Id
+            (Get-Content -Raw $config) -replace "setup_done = false", "setup_done = true" | Set-Content -NoNewline -Encoding utf8 $config
+          }
+          Get-Process avro-keyboard-revived -ErrorAction SilentlyContinue | Stop-Process
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        if: always()
+        with:
+          name: windows-pictures
+          path: pictures
+          if-no-files-found: ignore
       - name: Text service and floating bar logs
         if: always()
         shell: pwsh

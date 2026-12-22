@@ -49,12 +49,12 @@ pub fn open_system_keyboard_settings() -> Result<(), String> {
 pub fn how_to_switch() -> (&'static str, &'static str) {
     if avro_tsf::register::is_windows7_or_older() {
         return (
-            "প্রথমে বাঁ দিকের Alt + Shift একসাথে চেপে (অথবা নিচের ভাষা-বারে ক্লিক করে) \"বাংলা\" বেছে নিন। তারপর বাংলা আর ইংরেজির মধ্যে যেতে F12 চাপুন।",
-            "First press the left Alt + Shift together (or click the language bar at the bottom) and choose \"Bangla\". Then press F12 to switch between Bangla and English.",
+            "পর্দার ওপরের ছোট বারে ক্লিক করুন, অথবা F12 চাপুন। বাঁ দিকের Alt + Shift একসাথে চেপেও \"বাংলা\" কিবোর্ড বেছে নেওয়া যায়।",
+            "Click the small bar at the top of the screen, or press F12. The left Alt + Shift together also choose the \"Bangla\" keyboard.",
         );
     }
     (
-        "প্রথমে Windows + Space চেপে \"বাংলা\" বেছে নিন। তারপর বাংলা আর ইংরেজির মধ্যে যেতে F12 চাপুন, অথবা টাস্কবারের অ / A বোতামে ক্লিক করুন।",
-        "First press Windows + Space and choose \"Bangla\". Then press F12 (or click the অ / A button on the taskbar) to switch between Bangla and English.",
+        "পর্দার ওপরের ছোট বারে ক্লিক করুন, অথবা F12 চাপুন। Windows + Space চেপেও \"বাংলা\" কিবোর্ড বেছে নেওয়া যায়।",
+        "Click the small bar at the top of the screen, or press F12. Windows + Space also chooses the \"Bangla\" keyboard.",
     )
 }

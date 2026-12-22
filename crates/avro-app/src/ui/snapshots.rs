@@ -26,7 +26,7 @@ use crate::updater::Release;
 /// screen minus the taskbar and title bar).
 const SMALL: (f32, f32) = (1024.0, 700.0);
 /// Tall enough to show a whole page, to check what is below the fold.
-const FULL: (f32, f32) = (1024.0, 3200.0);
+const FULL: (f32, f32) = (1024.0, 2600.0);
 
 struct Shots {
     dir: PathBuf,
@@ -88,7 +88,11 @@ fn app(lang: UiLanguage, size: TextSize, high_contrast: bool) -> App {
     config.ui.text_size = size;
     config.ui.high_contrast = high_contrast;
     config.ui.setup_done = true;
+    // What most people see: Windows, with the original Avro's keys.
+    config.ui.toggle_shortcut = "F12".into();
+    config.ui.output_shortcut = "Shift+F12".into();
     let mut app = App::new(config);
+    app.windows = true;
     app.words.loaded = true;
     app.im.status = Some(ImStatus::NeedsEnabling);
     app
@@ -162,6 +166,7 @@ fn render_all_pages() {
         a.im.status = Some(ImStatus::Ready);
         a.config.updates.automatic = false;
         a.config.ui.toggle_shortcut = "Ctrl+Alt+B".into();
+        a.config.ui.start_with_windows = false;
         shots.render(&format!("home-ready-noupdates-{tag}"), &a, SMALL);
 
         // --- lessons
@@ -206,7 +211,10 @@ fn render_all_pages() {
         let mut a = page(lang, Page::Typing);
         shots.render(&format!("typing-{tag}"), &a, SMALL);
         a.advanced_open = true;
-        shots.render(&format!("full-typing-advanced-{tag}"), &a, (1024.0, 4600.0));
+        shots.render(&format!("full-typing-advanced-{tag}"), &a, FULL);
+        a.confirm_bijoy = true;
+        a.show_fixed = true;
+        shots.render(&format!("full-typing-all-{tag}"), &a, FULL);
         let mut a = page(lang, Page::Typing);
         let _ = a.update(Message::SetLayout("probhat".into()));
         shots.render(&format!("full-typing-probhat-{tag}"), &a, FULL);
@@ -239,11 +247,15 @@ fn render_all_pages() {
         // --- help, with an update being installed
         let mut a = page(lang, Page::Help);
         shots.render(&format!("help-{tag}"), &a, SMALL);
+        let mut rules = page(lang, Page::Rules);
+        shots.render(&format!("rules-{tag}"), &rules, SMALL);
+        rules.config.ui.text_size = TextSize::Normal;
+        shots.render(&format!("full-rules-{tag}"), &rules, FULL);
         a.update = UpdateState::Installing {
             release: release(),
             progress: 0.42,
         };
-        shots.render(&format!("full-help-{tag}"), &a, (1024.0, 6000.0));
+        shots.render(&format!("full-help-{tag}"), &a, FULL);
     }
 
     // --- high contrast
@@ -317,11 +329,16 @@ fn render_all_pages() {
     for (name, bn, en, two_steps) in sentences {
         for (lang, tag) in [(UiLanguage::Bangla, "bn"), (UiLanguage::English, "en")] {
             let a = app(lang, TextSize::Large, false);
-            let toggle = if two_steps { "F12" } else { "" };
+            let key = if two_steps { "F12" } else { "" };
             let panel = |a: &App| {
-                iced::widget::container(super::widgets::card(
+                iced::widget::container(super::switching::panel(
                     a.ui(),
-                    super::switching::panel(a.ui(), (bn, en), toggle, two_steps, two_steps),
+                    super::switching::Ways {
+                        system: (bn, en),
+                        key,
+                        bar: two_steps,
+                        key_works_everywhere: false,
+                    },
                 ))
                 .padding(24)
                 .style(super::style::page(a.colors()))

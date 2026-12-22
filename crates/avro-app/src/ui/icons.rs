@@ -28,7 +28,9 @@ pub enum Glyph {
     WindowsLogo,
     ArrowRight,
     ArrowLeft,
-    ArrowBoth,
+    ChevronRight,
+    ChevronLeft,
+    ChevronDown,
 }
 
 /// How the glyph is painted.
@@ -121,7 +123,8 @@ impl canvas::Program<Message> for Icon {
 }
 
 fn draw_glyph(f: &mut Frame, glyph: Glyph, c: Color) {
-    let s = stroke(c, 2.2);
+    let s = stroke(c, 1.9);
+    let bold = stroke(c, 2.8);
     match glyph {
         Glyph::Home => {
             f.stroke(&polyline(&[(2.5, 11.5), (12.0, 3.0), (21.5, 11.5)]), s);
@@ -185,7 +188,7 @@ fn draw_glyph(f: &mut Frame, glyph: Glyph, c: Color) {
         }
         Glyph::Help => {
             f.stroke(&Path::circle(pt(12.0, 12.0), 10.0), s);
-            question_mark(f, c, 2.2);
+            question_mark(f, c, 1.9);
         }
         Glyph::Check => {
             f.stroke(
@@ -224,10 +227,14 @@ fn draw_glyph(f: &mut Frame, glyph: Glyph, c: Color) {
             f.stroke(&Path::line(pt(4.0, 12.0), pt(20.5, 12.0)), s);
             f.stroke(&polyline(&[(10.5, 5.5), (4.0, 12.0), (10.5, 18.5)]), s);
         }
-        Glyph::ArrowBoth => {
-            f.stroke(&Path::line(pt(3.0, 12.0), pt(21.0, 12.0)), s);
-            f.stroke(&polyline(&[(8.0, 7.0), (3.0, 12.0), (8.0, 17.0)]), s);
-            f.stroke(&polyline(&[(16.0, 7.0), (21.0, 12.0), (16.0, 17.0)]), s);
+        Glyph::ChevronRight => {
+            f.stroke(&polyline(&[(8.5, 4.5), (16.0, 12.0), (8.5, 19.5)]), bold);
+        }
+        Glyph::ChevronLeft => {
+            f.stroke(&polyline(&[(15.5, 4.5), (8.0, 12.0), (15.5, 19.5)]), bold);
+        }
+        Glyph::ChevronDown => {
+            f.stroke(&polyline(&[(4.5, 8.5), (12.0, 16.0), (19.5, 8.5)]), bold);
         }
     }
 }

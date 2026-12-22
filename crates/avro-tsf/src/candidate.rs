@@ -1,19 +1,19 @@
-//! The suggestion (candidate) window and the big "বাংলা / English" banner.
+//! The suggestion list and the big "বাংলা / English" sign.
 //!
-//! Plain Win32 + GDI: GDI shapes Bangla correctly through Uniscribe, the
-//! windows never take focus (`WS_EX_NOACTIVATE`, `MA_NOACTIVATE`), and they
-//! live on the application's own UI thread like the rest of the text
-//! service.
+//! Drawn on our own [`Canvas`] (smooth corners, soft shadow). The windows
+//! never take focus (`WS_EX_NOACTIVATE`, `MA_NOACTIVATE`), and they live on
+//! the application's own UI thread like the rest of the text service.
 
 use std::cell::RefCell;
 use std::sync::{Once, OnceLock};
 
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::PCWSTR;
 
+use crate::paint::{Align, Canvas, Color, Rect, hex, measure};
 use crate::util::{guard_proc, wide_z};
 
 const CANDIDATE_CLASS: PCWSTR = windows_core::w!("AvroRevivedCandidateWindow");
@@ -44,54 +44,100 @@ impl Default for Style {
     }
 }
 
-pub(crate) struct Palette {
-    pub(crate) bg: COLORREF,
-    pub(crate) text: COLORREF,
-    pub(crate) dim: COLORREF,
-    pub(crate) border: COLORREF,
-    pub(crate) sel_bg: COLORREF,
-    pub(crate) sel_text: COLORREF,
+/// The colours of all our small windows.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Theme {
+    pub bg: Color,
+    pub text: Color,
+    pub dim: Color,
+    /// Marks that are not text.
+    pub faint: Color,
+    /// The hairline around a window.
+    pub line: Color,
+    /// Bangla / the chosen suggestion.
+    pub accent: Color,
+    pub on_accent: Color,
+    /// English is on.
+    pub neutral: Color,
+    pub on_neutral: Color,
+    /// Quiet fill behind a group of buttons, and hovered buttons.
+    pub soft: Color,
+    pub hover: Color,
+    pub warn_bg: Color,
+    pub warn_text: Color,
+    pub shadow: Color,
 }
 
-pub(crate) fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
-    COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16)
-}
-
-pub(crate) fn palette(high_contrast: bool) -> Palette {
+pub(crate) const fn theme(high_contrast: bool) -> Theme {
     if high_contrast {
-        Palette {
-            bg: rgb(0, 0, 0),
-            text: rgb(255, 255, 255),
-            dim: rgb(255, 255, 255),
-            border: rgb(255, 255, 0),
-            sel_bg: rgb(255, 255, 0),
-            sel_text: rgb(0, 0, 0),
+        Theme {
+            bg: hex(0x000000),
+            text: hex(0xFFFFFF),
+            dim: hex(0xFFFFFF),
+            faint: hex(0xFFFFFF),
+            line: hex(0xFFFFFF),
+            accent: hex(0xFFE500),
+            on_accent: hex(0x000000),
+            neutral: hex(0xFFFFFF),
+            on_neutral: hex(0x000000),
+            soft: hex(0x000000),
+            hover: hex(0x333333),
+            warn_bg: hex(0x000000),
+            warn_text: hex(0xFFE500),
+            shadow: hex(0x000000).alpha(0.0),
         }
     } else {
-        Palette {
-            bg: rgb(255, 255, 255),
-            text: rgb(26, 26, 26),
-            dim: rgb(84, 98, 94),
-            border: rgb(11, 122, 85),
-            sel_bg: rgb(11, 122, 85),
-            sel_text: rgb(255, 255, 255),
+        Theme {
+            bg: hex(0xFFFFFF),
+            text: hex(0x1C2522),
+            dim: hex(0x5B6864),
+            faint: hex(0xAEB8B4),
+            line: hex(0x10201A).alpha(0.16),
+            accent: hex(0x0B7A55),
+            on_accent: hex(0xFFFFFF),
+            neutral: hex(0x3E4A46),
+            on_neutral: hex(0xFFFFFF),
+            soft: hex(0xECF0EE),
+            hover: hex(0xDCE3E0),
+            warn_bg: hex(0xFFEFC7),
+            warn_text: hex(0x774700),
+            shadow: hex(0x0A1712).alpha(0.30),
         }
     }
+}
+
+/// Room around a window for its shadow, at 96 dpi.
+pub(crate) const SHADOW: f32 = 12.0;
+
+/// The shadow, hairline and background shared by our windows. `r` is the
+/// visible window inside the canvas, `room` the space around it at 96 dpi.
+pub(crate) fn window_body(
+    c: &mut Canvas,
+    r: Rect,
+    radius: f32,
+    scale: f32,
+    room: f32,
+    bg: Color,
+    t: &Theme,
+) {
+    if t.shadow.a > 0.0 {
+        let blur = room * 0.75 * scale;
+        c.shadow(r, radius, blur, room * 0.2 * scale, t.shadow);
+    }
+    let line = if t.line.a < 1.0 { scale } else { 2.0 * scale };
+    // The hairline sits just outside the background.
+    c.rounded(r.inset(-line), radius + line, t.line);
+    c.rounded(r, radius, bg);
 }
 
 type ClickHandler = Box<dyn Fn(usize)>;
 
 #[derive(Default)]
 struct State {
-    roman: String,
-    items: Vec<String>,
-    selected: usize,
-    style: Style,
-    /// y offset of the first suggestion row and the row height (pixels).
-    rows_top: i32,
-    row_h: i32,
-    /// Height of the Caps Lock line (0 when it is not shown).
-    caps_h: i32,
+    /// First suggestion row (window coordinates) and the row height.
+    rows: Rect,
+    row_h: f32,
+    count: usize,
     on_click: Option<ClickHandler>,
 }
 
@@ -113,26 +159,24 @@ fn register_classes() {
     ONCE.call_once(|| unsafe {
         let hinst = crate::dll_instance();
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_DROPSHADOW | CS_HREDRAW | CS_VREDRAW | CS_IME,
-            lpfnWndProc: Some(candidate_proc),
-            hInstance: hinst,
-            hCursor: cursor,
-            lpszClassName: CANDIDATE_CLASS,
-            ..Default::default()
-        };
-        RegisterClassExW(&wc);
-        let wc2 = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_DROPSHADOW | CS_IME,
-            lpfnWndProc: Some(banner_proc),
-            hInstance: hinst,
-            hCursor: cursor,
-            lpszClassName: BANNER_CLASS,
-            ..Default::default()
-        };
-        RegisterClassExW(&wc2);
+        for (class, proc) in [
+            (
+                CANDIDATE_CLASS,
+                candidate_proc as unsafe extern "system" fn(_, _, _, _) -> _,
+            ),
+            (BANNER_CLASS, banner_proc),
+        ] {
+            let wc = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                style: CS_IME,
+                lpfnWndProc: Some(proc),
+                hInstance: hinst,
+                hCursor: cursor,
+                lpszClassName: class,
+                ..Default::default()
+            };
+            RegisterClassExW(&wc);
+        }
     });
 }
 
@@ -140,7 +184,7 @@ fn create_popup(class: PCWSTR) -> Option<HWND> {
     register_classes();
     unsafe {
         CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
             class,
             windows_core::w!(""),
             WS_POPUP,
@@ -210,7 +254,7 @@ pub(crate) fn bangla_face() -> &'static str {
     })
 }
 
-pub(crate) fn create_font(height: i32, face: &str, bold: bool) -> HFONT {
+fn create_font(height: i32, face: &str, bold: bool) -> HFONT {
     let face = wide_z(face);
     unsafe {
         CreateFontW(
@@ -229,7 +273,9 @@ pub(crate) fn create_font(height: i32, face: &str, bold: bool) -> HFONT {
             DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS,
             CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY,
+            // Grey smoothing: the canvas needs one opacity per pixel, and
+            // coloured (ClearType) edges look dirty on see-through windows.
+            ANTIALIASED_QUALITY,
             0,
             PCWSTR(face.as_ptr()),
         )
@@ -265,53 +311,10 @@ pub(crate) fn make_font(points: f32, dpi: i32, bangla: bool, bold: bool) -> HFON
     })
 }
 
-pub(crate) fn text_size(hdc: HDC, font: HFONT, text: &str) -> (i32, i32) {
-    let w: Vec<u16> = text.encode_utf16().collect();
-    let mut rc = RECT::default();
-    unsafe {
-        let old = SelectObject(hdc, font.into());
-        let mut buf = w.clone();
-        DrawTextW(
-            hdc,
-            &mut buf,
-            &mut rc,
-            DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
-        );
-        SelectObject(hdc, old);
-    }
-    (rc.right - rc.left, rc.bottom - rc.top)
-}
-
-pub(crate) fn draw_text(
-    hdc: HDC,
-    font: HFONT,
-    color: COLORREF,
-    text: &str,
-    rc: &RECT,
-    flags: DRAW_TEXT_FORMAT,
-) {
-    let mut buf: Vec<u16> = text.encode_utf16().collect();
-    let mut r = *rc;
-    unsafe {
-        let old = SelectObject(hdc, font.into());
-        SetTextColor(hdc, color);
-        SetBkMode(hdc, TRANSPARENT);
-        DrawTextW(
-            hdc,
-            &mut buf,
-            &mut r,
-            flags | DT_SINGLELINE | DT_NOPREFIX | DT_VCENTER,
-        );
-        SelectObject(hdc, old);
-    }
-}
-
-pub(crate) fn fill(hdc: HDC, rc: &RECT, color: COLORREF) {
-    unsafe {
-        let b = CreateSolidBrush(color);
-        FillRect(hdc, rc, b);
-        let _ = DeleteObject(b.into());
-    }
+/// The font for `text`: the Bangla face if it has Bangla letters.
+pub(crate) fn font_for(text: &str, points: f32, dpi: i32, bold: bool) -> HFONT {
+    let bangla = text.chars().any(|c| ('\u{980}'..='\u{9FF}').contains(&c));
+    make_font(points, dpi, bangla, bold)
 }
 
 /// Work area of the monitor containing `rc`.
@@ -349,6 +352,110 @@ fn place(anchor: &RECT, w: i32, h: i32, gap: i32) -> (i32, i32) {
     x = x.max(wa.left);
     y = y.max(wa.top);
     (x, y)
+}
+
+/// The suggestion list, ready to draw.
+pub(crate) struct List<'a> {
+    pub roman: &'a str,
+    pub items: &'a [String],
+    pub selected: usize,
+}
+
+/// Draw the list. Returns the canvas, the first row's rectangle and the row
+/// height.
+pub(crate) fn draw_list(l: &List, style: &Style, dpi: i32) -> Option<(Canvas, Rect, f32)> {
+    let t = theme(style.high_contrast);
+    let scale = dpi as f32 / 96.0;
+    let px = |v: f32| (v * scale).round();
+    let small = (style.points * 0.62).max(9.5);
+    let em = style.points * dpi as f32 / 72.0;
+
+    let margin = px(SHADOW);
+    let pad = px(5.0);
+    let text_pad = px(11.0);
+    let row_h = (em * 1.62).round();
+    // What was typed, small, above the list.
+    let typed = style.show_typed_letters && !l.roman.is_empty();
+    let small_h = (small * dpi as f32 / 72.0 * 1.9).round();
+    let head = if typed { small_h } else { 0.0 };
+    // One quiet line under the list: how to choose, or the Caps Lock warning.
+    let foot_text = if style.caps_lock {
+        caps_text(style.bangla_ui)
+    } else {
+        hint_text(style.bangla_ui)
+    };
+    let foot = small_h + px(3.0);
+    // The arrow keys are drawn: not every font has them.
+    let arrows = if style.caps_lock { 0.0 } else { px(26.0) };
+
+    let mut text_w = px(120.0);
+    for it in l.items {
+        text_w = text_w.max(measure(font_for(it, style.points, dpi, true), it).0 as f32);
+    }
+    text_w =
+        text_w.max(measure(font_for(foot_text, small, dpi, false), foot_text).0 as f32 + arrows);
+    if typed {
+        text_w = text_w.max(measure(font_for(l.roman, small, dpi, false), l.roman).0 as f32);
+    }
+    let w = (text_w + 2.0 * text_pad + 2.0 * pad).ceil();
+    let rows_h = row_h * l.items.len() as f32;
+    let h = pad + head + rows_h + foot + pad;
+
+    let mut c = Canvas::new((w + 2.0 * margin) as i32, (h + 2.0 * margin) as i32)?;
+    let body = Rect::new(margin, margin, w, h);
+    window_body(&mut c, body, px(10.0), scale, SHADOW, t.bg, &t);
+
+    let left = margin + pad;
+    let inner = w - 2.0 * pad;
+    if typed {
+        let r = Rect::new(left + text_pad, margin + pad, inner - 2.0 * text_pad, head);
+        c.text(
+            font_for(l.roman, small, dpi, false),
+            r,
+            t.dim,
+            l.roman,
+            Align::Left,
+        );
+    }
+    let first = Rect::new(left, margin + pad + head, inner, row_h);
+    for (i, item) in l.items.iter().enumerate() {
+        let row = Rect::new(left, first.y + i as f32 * row_h, inner, row_h);
+        let chosen = i == l.selected;
+        if chosen {
+            c.rounded(row, px(7.0), t.accent);
+        }
+        c.text(
+            font_for(item, style.points, dpi, chosen),
+            Rect::new(row.x + text_pad, row.y, row.w - 2.0 * text_pad, row.h),
+            if chosen { t.on_accent } else { t.text },
+            item,
+            Align::Left,
+        );
+    }
+    let foot_top = first.y + rows_h + px(3.0);
+    let foot_row = Rect::new(left, foot_top, inner, foot - px(3.0));
+    if style.caps_lock {
+        c.rounded(foot_row, px(6.0), t.warn_bg);
+    } else {
+        let (x, half) = (foot_row.x + text_pad, 4.0 * scale);
+        let height = 5.5 * scale;
+        let (top, bottom) = (foot_row.cy() - height / 2.0, foot_row.cy() + height / 2.0);
+        c.pointer(x + half, top, half, height, true, t.dim);
+        c.pointer(x + 3.4 * half, bottom, half, height, false, t.dim);
+    }
+    c.text(
+        font_for(foot_text, small, dpi, false),
+        Rect::new(
+            foot_row.x + text_pad + arrows,
+            foot_row.y,
+            foot_row.w - text_pad - arrows,
+            foot_row.h,
+        ),
+        if style.caps_lock { t.warn_text } else { t.dim },
+        foot_text,
+        Align::Left,
+    );
+    Some((c, first, row_h))
 }
 
 /// The suggestion list window.
@@ -393,69 +500,41 @@ impl CandidateWindow {
         }
         let hwnd = self.hwnd;
         let dpi = dpi(hwnd);
-        let scale = dpi as f32 / 96.0;
-        let pad = (10.0 * scale) as i32;
-        let (w, h, rows_top, row_h, caps_h) = unsafe {
-            let hdc = GetDC(Some(hwnd));
-            let font = make_font(style.points, dpi, true, false);
-            let small = make_font((style.points * 0.7).max(11.0), dpi, false, false);
-            let mut max_w = (180.0 * scale) as i32;
-            let mut row_h = 0;
-            for it in items {
-                let (tw, th) = text_size(hdc, font, it);
-                max_w = max_w.max(tw);
-                row_h = row_h.max(th);
-            }
-            let row_h = (row_h as f32 * 1.35) as i32 + (4.0 * scale) as i32;
-            let mut top = pad / 2;
-            if style.show_typed_letters && !roman.is_empty() {
-                let (tw, th) = text_size(hdc, small, roman);
-                max_w = max_w.max(tw);
-                top += th + pad / 2;
-            }
-            let hint = hint_text(style.bangla_ui);
-            let (hw, hh) = text_size(hdc, small, hint);
-            max_w = max_w.max(hw);
-            let caps_h = if style.caps_lock {
-                let caps_font = caps_font(style, dpi);
-                let (cw, ch) = text_size(hdc, caps_font, caps_text(style.bangla_ui));
-                max_w = max_w.max(cw);
-                ch + pad / 3
-            } else {
-                0
-            };
-            let h = top + row_h * items.len() as i32 + caps_h + hh + pad;
-            ReleaseDC(Some(hwnd), hdc);
-            (
-                max_w + 2 * pad + (24.0 * scale) as i32,
-                h,
-                top,
-                row_h,
-                caps_h,
-            )
+        let list = List {
+            roman,
+            items,
+            selected: selected.min(items.len() - 1),
+        };
+        let Some((mut canvas, rows, row_h)) = draw_list(&list, style, dpi) else {
+            return;
         };
         with_state(hwnd, |st| {
-            st.roman = roman.to_string();
-            st.items = items.to_vec();
-            st.selected = selected.min(items.len() - 1);
-            st.style = *style;
-            st.rows_top = rows_top;
+            st.rows = rows;
             st.row_h = row_h;
-            st.caps_h = caps_h;
+            st.count = items.len();
         });
-        let (x, y) = place(&anchor, w, h, (4.0 * scale) as i32);
-        unsafe {
-            let _ = SetWindowPos(
-                hwnd,
-                Some(HWND_TOPMOST),
-                x,
-                y,
-                w,
-                h,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-            let _ = InvalidateRect(Some(hwnd), None, true);
-        }
+        show_near(hwnd, &mut canvas, &anchor, dpi);
+    }
+}
+
+/// Put a drawn window next to `anchor` and show it. The shadow's room does
+/// not count for the distance.
+fn show_near(hwnd: HWND, canvas: &mut Canvas, anchor: &RECT, dpi: i32) {
+    let scale = dpi as f32 / 96.0;
+    let m = (SHADOW * scale).round() as i32;
+    let (w, h) = canvas.size();
+    let (x, y) = place(anchor, w - 2 * m, h - 2 * m, (4.0 * scale) as i32);
+    canvas.present(hwnd, Some((x - m, y - m)));
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE,
+        );
     }
 }
 
@@ -477,24 +556,12 @@ fn caps_text(bangla: bool) -> &'static str {
     }
 }
 
-fn caps_font(style: &Style, dpi: i32) -> HFONT {
-    make_font((style.points * 0.7).max(11.0), dpi, style.bangla_ui, true)
-}
-
-/// Dark amber on white (readable), yellow in high contrast.
-fn caps_color(high_contrast: bool) -> COLORREF {
-    if high_contrast {
-        rgb(255, 255, 0)
-    } else {
-        rgb(150, 82, 0)
-    }
-}
-
+/// Follows the two drawn arrows.
 fn hint_text(bangla: bool) -> &'static str {
     if bangla {
-        "↑ ↓ বেছে নিন  ·  Space লিখুন"
+        "বেছে নিন, Space চাপুন"
     } else {
-        "↑ ↓ choose  ·  Space accept"
+        "choose, then Space"
     }
 }
 
@@ -514,13 +581,16 @@ unsafe extern "system" fn candidate_proc(
                 LRESULT(1)
             }
             WM_LBUTTONUP => {
-                let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+                let x = (lparam.0 & 0xffff) as i16 as f32;
+                let y = ((lparam.0 >> 16) & 0xffff) as i16 as f32;
                 let target = with_state(hwnd, |st| {
-                    if st.row_h <= 0 || y < st.rows_top {
-                        return None;
-                    }
-                    let i = ((y - st.rows_top) / st.row_h) as usize;
-                    (i < st.items.len()).then_some(i)
+                    let all = Rect {
+                        h: st.row_h * st.count as f32,
+                        ..st.rows
+                    };
+                    (st.row_h > 0.0 && all.contains(x, y))
+                        .then(|| ((y - st.rows.y) / st.row_h) as usize)
+                        .filter(|i| *i < st.count)
                 })
                 .flatten();
                 if let Some(i) = target {
@@ -534,131 +604,55 @@ unsafe extern "system" fn candidate_proc(
                 }
                 LRESULT(0)
             }
-            WM_PAINT => {
-                paint_candidates(hwnd);
-                LRESULT(0)
-            }
             WM_ERASEBKGND => LRESULT(1),
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
     })
 }
 
-fn paint_candidates(hwnd: HWND) {
-    unsafe {
-        let mut ps = PAINTSTRUCT::default();
-        let hdc = BeginPaint(hwnd, &mut ps);
-        let mut rc = RECT::default();
-        let _ = GetClientRect(hwnd, &mut rc);
-        let mem = CreateCompatibleDC(Some(hdc));
-        let bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
-        let old_bmp = SelectObject(mem, bmp.into());
-        let dpi = dpi(hwnd);
-        let scale = dpi as f32 / 96.0;
-        let pad = (10.0 * scale) as i32;
-        with_state(hwnd, |st| {
-            let pal = palette(st.style.high_contrast);
-            fill(mem, &rc, pal.border);
-            let bw = (2.0 * scale).max(1.0) as i32;
-            let inner = RECT {
-                left: bw,
-                top: bw,
-                right: rc.right - bw,
-                bottom: rc.bottom - bw,
-            };
-            fill(mem, &inner, pal.bg);
-            let font = make_font(st.style.points, dpi, true, false);
-            let bold = make_font(st.style.points, dpi, true, true);
-            let small = make_font((st.style.points * 0.7).max(11.0), dpi, false, false);
-            if st.style.show_typed_letters && !st.roman.is_empty() {
-                let r = RECT {
-                    left: pad,
-                    top: pad / 2,
-                    right: rc.right - pad,
-                    bottom: st.rows_top - pad / 4,
-                };
-                draw_text(mem, small, pal.dim, &st.roman, &r, DT_LEFT);
-            }
-            for (i, item) in st.items.iter().enumerate() {
-                let top = st.rows_top + i as i32 * st.row_h;
-                let row = RECT {
-                    left: bw,
-                    top,
-                    right: rc.right - bw,
-                    bottom: top + st.row_h,
-                };
-                let selected = i == st.selected;
-                if selected {
-                    fill(mem, &row, pal.sel_bg);
-                }
-                let tr = RECT { left: pad, ..row };
-                let marker = RECT {
-                    left: pad / 3,
-                    top: row.top,
-                    right: pad,
-                    bottom: row.bottom,
-                };
-                if selected {
-                    draw_text(mem, small, pal.sel_text, "▸", &marker, DT_LEFT);
-                }
-                draw_text(
-                    mem,
-                    if selected { bold } else { font },
-                    if selected { pal.sel_text } else { pal.text },
-                    item,
-                    &RECT {
-                        left: tr.left + (8.0 * scale) as i32,
-                        ..tr
-                    },
-                    DT_LEFT,
-                );
-            }
-            let mut hint_top = st.rows_top + st.items.len() as i32 * st.row_h;
-            if st.caps_h > 0 {
-                let cr = RECT {
-                    left: pad,
-                    top: hint_top,
-                    right: rc.right - pad,
-                    bottom: hint_top + st.caps_h,
-                };
-                draw_text(
-                    mem,
-                    caps_font(&st.style, dpi),
-                    caps_color(st.style.high_contrast),
-                    caps_text(st.style.bangla_ui),
-                    &cr,
-                    DT_LEFT,
-                );
-                hint_top += st.caps_h;
-            }
-            let hr = RECT {
-                left: pad,
-                top: hint_top,
-                right: rc.right - pad,
-                bottom: rc.bottom - bw,
-            };
-            draw_text(
-                mem,
-                small,
-                pal.dim,
-                hint_text(st.style.bangla_ui),
-                &hr,
-                DT_LEFT,
-            );
-        });
-        let _ = BitBlt(hdc, 0, 0, rc.right, rc.bottom, Some(mem), 0, 0, SRCCOPY);
-        SelectObject(mem, old_bmp);
-        let _ = DeleteObject(bmp.into());
-        let _ = DeleteDC(mem);
-        let _ = EndPaint(hwnd, &ps);
+/// What a sign says, which decides its colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    Bangla,
+    English,
+    /// Text goes out in the old Bijoy (ANSI) encoding / as Unicode again.
+    BijoyOn,
+    BijoyOff,
+}
+
+impl Sign {
+    fn text(self) -> &'static str {
+        match self {
+            Sign::Bangla => "বাংলা",
+            Sign::English => "English",
+            Sign::BijoyOn => "বিজয় (ANSI)",
+            Sign::BijoyOff => "ইউনিকোড",
+        }
     }
 }
 
-thread_local! {
-    static BANNER_TEXT: RefCell<(String, bool)> = const { RefCell::new((String::new(), false)) };
+pub(crate) fn draw_sign(sign: Sign, high_contrast: bool, dpi: i32) -> Option<Canvas> {
+    let t = theme(high_contrast);
+    let scale = dpi as f32 / 96.0;
+    let px = |v: f32| (v * scale).round();
+    let text = sign.text();
+    let font = font_for(text, 20.0, dpi, true);
+    let (tw, _) = measure(font, text);
+    let (bg, fg) = match sign {
+        Sign::Bangla => (t.accent, t.on_accent),
+        Sign::English | Sign::BijoyOff => (t.neutral, t.on_neutral),
+        Sign::BijoyOn => (t.warn_bg, t.warn_text),
+    };
+    let m = px(SHADOW);
+    let (w, h) = (tw as f32 + px(44.0), px(52.0));
+    let mut c = Canvas::new((w + 2.0 * m) as i32, (h + 2.0 * m) as i32)?;
+    let r = Rect::new(m, m, w, h);
+    window_body(&mut c, r, px(13.0), scale, SHADOW, bg, &t);
+    c.text(font, r, fg, text, Align::Center);
+    Some(c)
 }
 
-/// A short-lived big sign showing the new typing mode.
+/// A short-lived sign showing what just changed.
 pub struct Banner {
     hwnd: HWND,
 }
@@ -670,31 +664,15 @@ impl Banner {
         })
     }
 
-    /// Show `text` near `anchor` for about a second.
-    pub fn show(&self, text: &str, anchor: RECT, high_contrast: bool) {
-        BANNER_TEXT.with(|b| *b.borrow_mut() = (text.to_string(), high_contrast));
+    /// Show `sign` near `anchor` for about a second.
+    pub fn show(&self, sign: Sign, anchor: RECT, high_contrast: bool) {
         let hwnd = self.hwnd;
         let dpi = dpi(hwnd);
-        let scale = dpi as f32 / 96.0;
-        let (w, h) = unsafe {
-            let hdc = GetDC(Some(hwnd));
-            let font = make_font(28.0, dpi, true, true);
-            let (tw, th) = text_size(hdc, font, text);
-            ReleaseDC(Some(hwnd), hdc);
-            (tw + (48.0 * scale) as i32, th + (28.0 * scale) as i32)
+        let Some(mut canvas) = draw_sign(sign, high_contrast, dpi) else {
+            return;
         };
-        let (x, y) = place(&anchor, w, h, (8.0 * scale) as i32);
+        show_near(hwnd, &mut canvas, &anchor, dpi);
         unsafe {
-            let _ = SetWindowPos(
-                hwnd,
-                Some(HWND_TOPMOST),
-                x,
-                y,
-                w,
-                h,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-            let _ = InvalidateRect(Some(hwnd), None, true);
             SetTimer(Some(hwnd), BANNER_TIMER, 1100, None);
         }
     }
@@ -724,19 +702,6 @@ unsafe extern "system" fn banner_proc(
             }
             WM_LBUTTONDOWN => {
                 let _ = ShowWindow(hwnd, SW_HIDE);
-                LRESULT(0)
-            }
-            WM_PAINT => {
-                let mut ps = PAINTSTRUCT::default();
-                let hdc = BeginPaint(hwnd, &mut ps);
-                let mut rc = RECT::default();
-                let _ = GetClientRect(hwnd, &mut rc);
-                let (text, hc) = BANNER_TEXT.with(|b| b.borrow().clone());
-                let pal = palette(hc);
-                fill(hdc, &rc, pal.sel_bg);
-                let font = make_font(28.0, dpi(hwnd), true, true);
-                draw_text(hdc, font, pal.sel_text, &text, &rc, DT_CENTER);
-                let _ = EndPaint(hwnd, &ps);
                 LRESULT(0)
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),

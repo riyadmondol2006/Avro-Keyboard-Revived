@@ -1,8 +1,11 @@
 //! Windows virtual-key codes -> engine keys.
 
+use std::cell::Cell;
+
 use avro_core::keys::{KeyCode, KeyInput, Modifiers};
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 fn down(vk: VIRTUAL_KEY) -> bool {
     unsafe { (GetKeyState(vk.0 as i32) as u16 & 0x8000) != 0 }
@@ -15,6 +18,44 @@ fn toggled(vk: VIRTUAL_KEY) -> bool {
 /// Caps Lock is on (it changes the Bangla letters: "ami" gives আমী).
 pub fn caps_lock_on() -> bool {
     toggled(VK_CAPITAL)
+}
+
+thread_local! {
+    /// The shortcut key that was last pressed and is still down, and the
+    /// timer that watches for its release.
+    static HELD: Cell<Option<(u32, usize)>> = const { Cell::new(None) };
+}
+
+/// Is this another press of a shortcut key that was never let go? Windows
+/// repeats a key that is held down, and a switch must not flicker.
+pub fn is_repeat(vk: u32) -> bool {
+    unsafe extern "system" fn check(_: HWND, _: u32, _: usize, _: u32) {
+        if let Some((vk, _)) = HELD.with(|h| h.get())
+            && unsafe { GetAsyncKeyState(vk as i32) } >= 0
+        {
+            forget_held_key();
+        }
+    }
+    if HELD.with(|h| h.get()).is_some_and(|(held, _)| held == vk) {
+        return true;
+    }
+    forget_held_key();
+    if unsafe { GetAsyncKeyState(vk as i32) } < 0 {
+        let timer = unsafe { SetTimer(None, 0, 30, Some(check)) };
+        if timer != 0 {
+            HELD.with(|h| h.set(Some((vk, timer))));
+        }
+    }
+    false
+}
+
+/// Stop watching (also before this DLL goes away).
+pub fn forget_held_key() {
+    if let Some((_, timer)) = HELD.with(|h| h.take()) {
+        unsafe {
+            let _ = KillTimer(None, timer);
+        }
+    }
 }
 
 /// Current modifier state. `fixed_layout` decides whether Ctrl+Alt / Right
