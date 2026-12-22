@@ -305,7 +305,6 @@ pub fn text_size_name(size: TextSize) -> T {
 fn save_merged(mut mine: Config) -> Result<(), String> {
     if let Ok(disk) = Config::try_load() {
         mine.ui.top_bar_position = disk.ui.top_bar_position;
-        mine.ui.top_bar_compact = disk.ui.top_bar_compact;
         mine.ui.top_bar_hint_shown = disk.ui.top_bar_hint_shown;
         mine.updates.last_check = mine.updates.last_check.max(disk.updates.last_check);
     }
@@ -1001,8 +1000,8 @@ impl App {
                     self.saves_in_flight.set(self.saves_in_flight.get() + 1);
                     return Task::perform(
                         self.io.run(move || {
-                            save_merged(config)?;
-                            platform::sync_top_bar(on);
+                            save_merged(config.clone())?;
+                            platform::sync_top_bar(&config);
                             Ok(())
                         }),
                         Message::Saved,

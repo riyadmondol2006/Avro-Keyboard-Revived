@@ -12,6 +12,14 @@ rust-version.workspace = true
 name = "avro_tsf"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Save pictures of our small windows (examples/shots.rs).
+shots = []
+
+[[example]]
+name = "shots"
+required-features = ["shots"]
+
 [target.'cfg(windows)'.dependencies]
 avro-core.workspace = true
 avro-shared.workspace = true

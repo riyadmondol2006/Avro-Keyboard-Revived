@@ -65,6 +65,6 @@ fn main() {
     }
     avro_shared::logging::init("settings");
     background::ensure_scheduled_check();
-    platform::sync_top_bar(avro_shared::Config::load().ui.show_top_bar);
+    platform::sync_top_bar(&avro_shared::Config::load());
     ui::run();
 }

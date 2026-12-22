@@ -18,6 +18,8 @@ pub const COMPARTMENT_MODE: GUID = GUID::from_u128(0xc3aabfc5_c92f_433c_91a5_715
 pub const COMPARTMENT_RELOAD: GUID = GUID::from_u128(0xe82c8d8d_a1af_4070_ba6b_d33403f4babd);
 /// Preserved key: the Bangla/English shortcut.
 pub const PRESERVED_TOGGLE: GUID = GUID::from_u128(0x65ecbfe7_55cc_4118_bc91_7af08b3dde3d);
+/// Preserved key: the Unicode / Bijoy (ANSI) output shortcut.
+pub const PRESERVED_OUTPUT: GUID = GUID::from_u128(0x8a0e6a3c_3b52_4c0f_9d5a_f2f0c6a1b7e4);
 
 /// LANGID of Bengali (Bangladesh).
 pub const LANGID_BN_BD: u16 = 0x0845;

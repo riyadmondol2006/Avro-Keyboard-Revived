@@ -56,6 +56,17 @@ impl TextSize {
         }
     }
 
+    /// Scale of the floating bar. It grows less than text does: it lies on
+    /// top of other programs.
+    pub fn bar_scale(self) -> f32 {
+        match self {
+            TextSize::Normal => 1.0,
+            TextSize::Large => 1.1,
+            TextSize::ExtraLarge => 1.25,
+            TextSize::Huge => 1.5,
+        }
+    }
+
     /// Point size for the suggestion (candidate) window text.
     pub fn candidate_points(self) -> f32 {
         match self {
@@ -90,13 +101,15 @@ pub struct UiSettings {
     /// key, the Windows default), "Ctrl+Space", "Ctrl+Alt+B". On Linux and
     /// macOS the system shortcut (Super+Space / Ctrl+Space) also works.
     pub toggle_shortcut: String,
+    /// Keyboard shortcut that switches between normal (Unicode) Bangla and
+    /// old Bijoy (ANSI) output, as in the original Avro ("Shift+F12" on
+    /// Windows). Empty = none.
+    pub output_shortcut: String,
     /// The welcome guide has been completed.
     pub setup_done: bool,
     /// Windows: the small floating bar that shows বাংলা / English and
     /// switches with one click (like the classic Avro "Top Bar").
     pub show_top_bar: bool,
-    /// Only the বাংলা / English button, without the other buttons.
-    pub top_bar_compact: bool,
     /// Windows: start the floating bar when the user signs in.
     pub start_with_windows: bool,
     /// The floating bar's one-time "click here to switch" hint was shown.
@@ -119,9 +132,13 @@ impl Default for UiSettings {
             } else {
                 String::new()
             },
+            output_shortcut: if cfg!(target_os = "windows") {
+                "Shift+F12".into()
+            } else {
+                String::new()
+            },
             setup_done: false,
             show_top_bar: true,
-            top_bar_compact: false,
             start_with_windows: true,
             top_bar_hint_shown: false,
             top_bar_position: None,
@@ -473,11 +490,9 @@ pub(crate) mod tests {
     fn floating_bar_position_roundtrip() {
         let mut c = Config::default();
         c.ui.top_bar_position = Some([-1200, 40]);
-        c.ui.top_bar_compact = true;
         let s = toml::to_string_pretty(&c).unwrap();
         let back: Config = toml::from_str(&s).unwrap();
         assert_eq!(back.ui.top_bar_position, Some([-1200, 40]));
-        assert!(back.ui.top_bar_compact);
         assert_eq!(c, back);
     }
     /// A fresh, empty directory for one test.
