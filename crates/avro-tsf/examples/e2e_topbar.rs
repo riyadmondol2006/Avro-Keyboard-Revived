@@ -338,6 +338,7 @@ mod win {
         // F12 while the English keyboard is active: the bar listens.
         english_keyboard(main);
         sleep(Duration::from_millis(1500));
+        picture("english");
         tap(&[VK_F12]);
         sleep(Duration::from_secs(2));
         println!("Notepad's keyboard after F12: {:08x}", keyboard_id(main));

@@ -18,8 +18,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_CONTROL, VK_F1, VK_F24, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLKHF_UP, PostMessageW,
-    SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    CallNextHookEx, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_UP, PostMessageW, SetWindowsHookExW,
+    UnhookWindowsHookEx, WH_KEYBOARD_LL,
 };
 use windows_core::PCWSTR;
 
@@ -81,12 +81,16 @@ impl GlobalKey {
         unsafe {
             let flags = HOT_KEY_MODIFIERS(mods) | MOD_NOREPEAT;
             if RegisterHotKey(Some(hwnd), HOTKEY_ID, flags, vk).is_ok() {
+                log::info!("listening for the Bangla / English key");
                 return;
             }
             WATCH.with(|w| w.set(Some(((vk, mods), hwnd.0 as isize, message))));
             let module = GetModuleHandleW(PCWSTR::null()).ok().map(|m| m.into());
             match SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), module, 0) {
-                Ok(h) => self.hook = Some(h),
+                Ok(h) => {
+                    log::info!("watching for the Bangla / English key");
+                    self.hook = Some(h);
+                }
                 Err(e) => log::warn!("cannot listen for the Bangla / English key: {e}"),
             }
         }
@@ -129,9 +133,9 @@ fn is_ours(k: &KBDLLHOOKSTRUCT) -> bool {
     let Some(((vk, mods), hwnd, message)) = WATCH.with(|w| w.get()) else {
         return false;
     };
-    // Keys sent by programs (macros, remote control) are left alone, as in
-    // the original Avro.
-    if k.vkCode != vk || k.flags.contains(LLKHF_INJECTED) {
+    // Keys sent by programs count too: the on-screen keyboard and remote
+    // help (AnyDesk, TeamViewer) work that way.
+    if k.vkCode != vk {
         return false;
     }
     if k.flags.contains(LLKHF_UP) {

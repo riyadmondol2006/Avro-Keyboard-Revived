@@ -820,6 +820,7 @@ impl Bar {
                 // neither has said it uses Avro: do not flicker.
                 match self.off_since {
                     Some(t) if t.elapsed() >= SETTLE => {
+                        log::info!("another keyboard is on");
                         self.keyboard_bangla = false;
                         self.off_since = None;
                     }
