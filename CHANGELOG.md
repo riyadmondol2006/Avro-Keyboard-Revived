@@ -27,6 +27,8 @@
   Bangla (India) keyboard. Avro itself now tells the bar whether it is on, and the bar tries every way of
   switching until it really is.
 - The message about hiding the bar named a page that does not exist.
+- On small laptop screens (1366 × 768) the taskbar covered the bottom of the settings window. It is lower now,
+  and fills the screen when it would not fit.
 
 ## 1.1.0
 

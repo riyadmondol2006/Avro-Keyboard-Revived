@@ -60,11 +60,19 @@ const WELCOME_SENTENCE: &str = "ami banglay likhte pari";
 const LESSON_INPUT: Id = Id::new("lesson-input");
 const PRACTICE_INPUT: Id = Id::new("practice-input");
 
-/// Default window size. Fits old 1024 × 768 and 1366 × 768 screens with
-/// the taskbar and the title bar (Windows 7 included); bigger screens can
-/// maximise it.
-const WINDOW_SIZE: Size = Size::new(1000.0, 680.0);
+/// Default window size. Fits a 1366 × 768 laptop with the taskbar and the
+/// title bar; on anything smaller the window fills the screen (see
+/// [`fits`]).
+const WINDOW_SIZE: Size = Size::new(980.0, 620.0);
+/// Room the title bar and the taskbar need, above and below a window in the
+/// middle of the screen.
+const AROUND_WINDOW: f32 = 130.0;
 const WINDOW_MIN_SIZE: Size = Size::new(720.0, 500.0);
+
+/// Does the default window fit on a screen of this size?
+fn fits(monitor: Size) -> bool {
+    monitor.width >= WINDOW_SIZE.width && monitor.height >= WINDOW_SIZE.height + AROUND_WINDOW
+}
 
 /// When `run` started, to log how long the first frame took.
 static STARTED: OnceLock<Instant> = OnceLock::new();
@@ -706,6 +714,8 @@ pub enum InstallEvent {
 #[derive(Debug, Clone)]
 pub enum Message {
     WindowOpened(window::Id),
+    /// The size of the screen the window is on.
+    ScreenKnown(window::Id, Option<Size>),
     WindowFocused,
     /// Another program (the floating bar, the input method) changed the
     /// settings file.
@@ -967,10 +977,16 @@ impl App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::WindowOpened(id) => match window_icon() {
-                Some(icon) => window::set_icon(id, icon),
-                None => Task::none(),
-            },
+            Message::WindowOpened(id) => {
+                let icon = window_icon().map_or_else(Task::none, |i| window::set_icon(id, i));
+                let screen =
+                    window::monitor_size(id).map(move |size| Message::ScreenKnown(id, size));
+                Task::batch([icon, screen])
+            }
+            // A small screen, or a big scale: the lower buttons would be
+            // behind the taskbar.
+            Message::ScreenKnown(id, Some(size)) if !fits(size) => window::maximize(id, true),
+            Message::ScreenKnown(..) => Task::none(),
             Message::ConfigFileChanged => {
                 if self.saves_in_flight.get() > 0 {
                     return Task::none();
@@ -1881,6 +1897,15 @@ mod tests {
         }
         assert!(c.typing.output_bijoy && c.ui.high_contrast && !c.updates.automatic);
         assert!(!c.ui.show_top_bar && !c.ui.start_with_windows);
+    }
+
+    #[test]
+    fn the_window_fits_common_screens() {
+        assert!(fits(Size::new(1366.0, 768.0)));
+        assert!(fits(Size::new(1920.0, 1080.0)));
+        // Maximised: 1366 × 768 at 125 %, and very old screens.
+        assert!(!fits(Size::new(1093.0, 614.0)));
+        assert!(!fits(Size::new(800.0, 600.0)));
     }
 
     #[test]
