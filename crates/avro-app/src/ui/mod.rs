@@ -137,9 +137,11 @@ pub enum Page {
     Words,
     Look,
     Help,
-    /// "Fix old Bijoy text" (opened from Home and Help; not in the
-    /// sidebar, which keeps six items).
+    /// "Fix old Bijoy text" (opened from Home; the sidebar keeps six
+    /// items).
     Convert,
+    /// What to type for each letter (opened from Help).
+    Rules,
 }
 
 impl Page {
@@ -162,6 +164,16 @@ impl Page {
             Page::Look => s::NAV_LOOK,
             Page::Help => s::NAV_HELP,
             Page::Convert => s::CONVERT_TITLE,
+            Page::Rules => s::HELP_CHEAT_SHEET,
+        }
+    }
+
+    /// The page this one is opened from, if it is not in the sidebar.
+    fn parent(self) -> Option<Page> {
+        match self {
+            Page::Convert => Some(Page::Home),
+            Page::Rules => Some(Page::Help),
+            _ => None,
         }
     }
 
@@ -173,7 +185,7 @@ impl Page {
             Page::Words => Glyph::Words,
             Page::Look => Glyph::Look,
             Page::Help => Glyph::Help,
-            Page::Convert => Glyph::Words,
+            Page::Convert | Page::Rules => Glyph::Words,
         }
     }
 }
@@ -262,29 +274,33 @@ impl Flag {
         )
     }
 
-    pub fn texts(self) -> (T, T) {
+    /// Title and, where the title does not say enough, one short line.
+    pub fn texts(self) -> (T, Option<T>) {
         match self {
-            Flag::Suggestions => (s::OPT_SUGGESTIONS, s::OPT_SUGGESTIONS_DESC),
-            Flag::Autocorrect => (s::OPT_AUTOCORRECT, s::OPT_AUTOCORRECT_DESC),
-            Flag::RememberChoices => (s::OPT_REMEMBER, s::OPT_REMEMBER_DESC),
-            Flag::DictionaryFirst => (s::OPT_DICTIONARY_FIRST, s::OPT_DICTIONARY_FIRST_DESC),
-            Flag::TabNext => (s::OPT_TAB_NEXT, s::OPT_TAB_NEXT_DESC),
-            Flag::PipeDot => (s::OPT_PIPE_DOT, s::OPT_PIPE_DOT_DESC),
-            Flag::JoNukta => (s::OPT_JO_NUKTA, s::OPT_JO_NUKTA_DESC),
-            Flag::ColonBisarga => (s::OPT_COLON, s::OPT_COLON_DESC),
-            Flag::EnglishWord => (s::OPT_ENGLISH_WORD, s::OPT_ENGLISH_WORD_DESC),
-            Flag::Bijoy => (s::OPT_BIJOY, s::OPT_BIJOY_DESC),
-            Flag::VowelForming => (s::OPT_VOWEL_FORMING, s::OPT_VOWEL_FORMING_DESC),
-            Flag::OldReph => (s::OPT_OLD_REPH, s::OPT_OLD_REPH_DESC),
-            Flag::ChandraFix => (s::OPT_CHANDRA, s::OPT_CHANDRA_DESC),
-            Flag::OldStyleTyping => (s::OPT_OLD_STYLE, s::OPT_OLD_STYLE_DESC),
-            Flag::HighContrast => (s::OPT_HIGH_CONTRAST, s::OPT_HIGH_CONTRAST_DESC),
-            Flag::ModeBanner => (s::OPT_BANNER, s::OPT_BANNER_DESC),
-            Flag::TypedLetters => (s::OPT_TYPED_LETTERS, s::OPT_TYPED_LETTERS_DESC),
-            Flag::TopBar => (s::OPT_TOP_BAR, s::OPT_TOP_BAR_DESC),
-            Flag::EnglishDigits => (s::OPT_ENGLISH_DIGITS, s::OPT_ENGLISH_DIGITS_DESC),
-            Flag::StartWithWindows => (s::OPT_START_WITH_WINDOWS, s::OPT_START_WITH_WINDOWS_DESC),
-            Flag::AutoUpdate => (s::OPT_AUTO_UPDATE, s::OPT_AUTO_UPDATE_DESC),
+            Flag::Suggestions => (s::OPT_SUGGESTIONS, Some(s::OPT_SUGGESTIONS_DESC)),
+            Flag::Autocorrect => (s::OPT_AUTOCORRECT, Some(s::OPT_AUTOCORRECT_DESC)),
+            Flag::RememberChoices => (s::OPT_REMEMBER, Some(s::OPT_REMEMBER_DESC)),
+            Flag::DictionaryFirst => (s::OPT_DICTIONARY_FIRST, Some(s::OPT_DICTIONARY_FIRST_DESC)),
+            Flag::TabNext => (s::OPT_TAB_NEXT, None),
+            Flag::PipeDot => (s::OPT_PIPE_DOT, Some(s::OPT_PIPE_DOT_DESC)),
+            Flag::JoNukta => (s::OPT_JO_NUKTA, None),
+            Flag::ColonBisarga => (s::OPT_COLON, Some(s::OPT_COLON_DESC)),
+            Flag::EnglishWord => (s::OPT_ENGLISH_WORD, None),
+            Flag::Bijoy => (s::OPT_BIJOY_TITLE, Some(s::OPT_BIJOY_DESC)),
+            Flag::VowelForming => (s::OPT_VOWEL_FORMING, Some(s::OPT_VOWEL_FORMING_DESC)),
+            Flag::OldReph => (s::OPT_OLD_REPH, Some(s::OPT_OLD_REPH_DESC)),
+            Flag::ChandraFix => (s::OPT_CHANDRA, None),
+            Flag::OldStyleTyping => (s::OPT_OLD_STYLE, Some(s::OPT_OLD_STYLE_DESC)),
+            Flag::HighContrast => (s::OPT_HIGH_CONTRAST, Some(s::OPT_HIGH_CONTRAST_DESC)),
+            Flag::ModeBanner => (s::OPT_BANNER, Some(s::OPT_BANNER_DESC)),
+            Flag::TypedLetters => (s::OPT_TYPED_LETTERS, None),
+            Flag::TopBar => (s::OPT_TOP_BAR, Some(s::OPT_TOP_BAR_DESC)),
+            Flag::EnglishDigits => (s::OPT_ENGLISH_DIGITS, Some(s::OPT_ENGLISH_DIGITS_DESC)),
+            Flag::StartWithWindows => (
+                s::OPT_START_WITH_WINDOWS,
+                Some(s::OPT_START_WITH_WINDOWS_DESC),
+            ),
+            Flag::AutoUpdate => (s::OPT_AUTO_UPDATE, Some(s::OPT_AUTO_UPDATE_DESC)),
         }
     }
 }
@@ -640,6 +656,9 @@ impl Welcome {
 }
 
 pub struct App {
+    /// Windows has the floating bar and its keys (a field, so the pictures
+    /// can show it on every system).
+    windows: bool,
     config: Config,
     page: Page,
     welcome: Option<Welcome>,
@@ -695,9 +714,10 @@ pub enum Message {
     Toggle(Flag),
     SetLayout(String),
     SetShortcut(String),
+    SetOutputShortcut(String),
     SetLanguage(UiLanguage),
     SetTextSize(TextSize),
-    ToggleAdvanced,
+    ShowAdvanced,
     RestoreAsk,
     RestoreCancel,
     BijoyAsk,
@@ -796,6 +816,7 @@ impl App {
             from_help: false,
         });
         let mut app = App {
+            windows: platform::HAS_TOP_BAR,
             config,
             page: Page::Home,
             welcome,
@@ -863,6 +884,21 @@ impl App {
         let config = self.config.clone();
         self.saves_in_flight.set(self.saves_in_flight.get() + 1);
         Task::perform(self.io.run(move || save_merged(config)), Message::Saved)
+    }
+
+    /// Save, then start, close or refresh the floating bar's process to
+    /// match (only then: it reads the file).
+    fn save_and_sync_bar(&self) -> Task<Message> {
+        let config = self.config.clone();
+        self.saves_in_flight.set(self.saves_in_flight.get() + 1);
+        Task::perform(
+            self.io.run(move || {
+                save_merged(config.clone())?;
+                platform::sync_top_bar(&config);
+                Ok(())
+            }),
+            Message::Saved,
+        )
     }
 
     fn save_words(&self) -> Task<Message> {
@@ -996,16 +1032,7 @@ impl App {
                 if matches!(flag, Flag::TopBar) {
                     // Start (or close) the bar only once the file says so:
                     // the bar reads it when it starts.
-                    let config = self.config.clone();
-                    self.saves_in_flight.set(self.saves_in_flight.get() + 1);
-                    return Task::perform(
-                        self.io.run(move || {
-                            save_merged(config.clone())?;
-                            platform::sync_top_bar(&config);
-                            Ok(())
-                        }),
-                        Message::Saved,
-                    );
+                    return self.save_and_sync_bar();
                 }
                 let save = self.save();
                 if matches!(flag, Flag::AutoUpdate) {
@@ -1021,6 +1048,11 @@ impl App {
             }
             Message::SetShortcut(spec) => {
                 self.config.ui.toggle_shortcut = spec;
+                // The bar's process listens for this key.
+                self.save_and_sync_bar()
+            }
+            Message::SetOutputShortcut(spec) => {
+                self.config.ui.output_shortcut = spec;
                 self.save()
             }
             Message::SetLayout(id) => {
@@ -1037,8 +1069,8 @@ impl App {
                 self.config.ui.text_size = size;
                 self.save()
             }
-            Message::ToggleAdvanced => {
-                self.advanced_open = !self.advanced_open;
+            Message::ShowAdvanced => {
+                self.advanced_open = true;
                 Task::none()
             }
             Message::RestoreAsk => {
@@ -1524,8 +1556,12 @@ impl App {
                 Page::Look => look::view(self, ui),
                 Page::Help => help::view(self, ui),
                 Page::Convert => convert::view(self, ui),
+                Page::Rules => help::rules(self, ui),
             };
-            let mut body = column![].spacing(ui.gap(20.0));
+            let mut body = column![].spacing(ui.gap(16.0));
+            if let Some(parent) = self.page.parent() {
+                body = body.push(widgets::back(ui, Message::Nav(parent)));
+            }
             if let Some(e) = &self.save_error {
                 body = body.push(Notice::error(s::SAVE_FAILED, e.clone()).view(ui));
             }
@@ -1533,8 +1569,8 @@ impl App {
             let content = widgets::scroll(
                 ui,
                 container(container(body).max_width(ui.content_max_width()))
-                    .padding(ui.gap(if compact { 20.0 } else { 32.0 }))
-                    .width(Length::Fill),
+                    .padding(ui.gap(if compact { 20.0 } else { 28.0 }))
+                    .center_x(Length::Fill),
             );
             row![self.sidebar(ui, compact), content].into()
         })
@@ -1546,75 +1582,53 @@ impl App {
     }
 
     fn sidebar(&self, ui: Ui, compact: bool) -> Element<'_, Message> {
-        let header: Element<'_, Message> = if compact {
-            container(self.logo(ui.gap(48.0)))
-                .center_x(Length::Fill)
-                .into()
-        } else {
+        // The narrow sidebar needs all its height for the pages.
+        let header = (!compact).then(|| {
             row![
-                self.logo(ui.gap(52.0)),
-                widgets::bold(ui.t(s::APP_NAME), ui.body()).color(ui.c.on_sidebar)
+                self.logo(ui.gap(38.0)),
+                widgets::bold(ui.t(s::APP_NAME), ui.small() * 1.05).color(ui.c.on_sidebar)
             ]
-            .spacing(ui.gap(12.0))
+            .spacing(ui.gap(10.0))
             .align_y(Alignment::Center)
-            .into()
-        };
-        let mut nav = column![].spacing(ui.gap(6.0));
+        });
+        let current = self.page.parent().unwrap_or(self.page);
+        let mut nav = column![].spacing(ui.gap(3.0));
         for page in Page::ALL {
-            let selected = page == self.page;
+            let selected = page == current;
             let fg = if selected {
                 ui.c.on_sidebar_selected
             } else {
                 ui.c.on_sidebar
             };
-            // A bar marks the selected entry: the state is shown by shape
-            // and weight too, not by colour alone.
-            let (bar_w, bar_h) = if compact {
-                (ui.icon() * 1.4, ui.gap(5.0))
-            } else {
-                (ui.gap(5.0), ui.body() * 1.4)
+            let icon = icons::line(page.glyph(), fg, ui.icon());
+            // The selected entry is filled and bold: shown by shape and
+            // weight, not by colour alone.
+            let label = |size| {
+                if selected {
+                    widgets::bold(ui.t(page.title()), size).color(fg)
+                } else {
+                    widgets::txt(ui.t(page.title()), size).color(fg)
+                }
             };
-            let marker =
-                container(space())
-                    .width(bar_w)
-                    .height(bar_h)
-                    .style(move |_: &iced::Theme| container::Style {
-                        background: selected.then(|| fg.into()),
-                        border: iced::Border {
-                            radius: 3.0.into(),
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    });
             let content: Element<'_, Message> = if compact {
-                column![
-                    icons::line(page.glyph(), fg, ui.icon() * 1.15),
-                    widgets::bold(ui.t(page.title()), ui.small())
-                        .color(fg)
-                        .align_x(Alignment::Center),
-                    marker,
-                ]
-                .spacing(ui.gap(4.0))
-                .align_x(Alignment::Center)
-                .width(Length::Fill)
-                .into()
+                column![icon, label(ui.small()).align_x(Alignment::Center)]
+                    .spacing(ui.gap(3.0))
+                    .align_x(Alignment::Center)
+                    .width(Length::Fill)
+                    .into()
             } else {
-                row![
-                    marker,
-                    icons::line(page.glyph(), fg, ui.icon()),
-                    widgets::bold(ui.t(page.title()), ui.body()).color(fg)
-                ]
-                .spacing(ui.gap(10.0))
-                .align_y(Alignment::Center)
-                .into()
+                row![icon, label(ui.body())]
+                    .spacing(ui.gap(12.0))
+                    .align_y(Alignment::Center)
+                    .into()
             };
             nav = nav.push(
                 button(content)
                     .width(Length::Fill)
                     .padding(if compact {
-                        Padding::from([ui.gap(8.0), ui.gap(4.0)])
+                        Padding::from([ui.gap(6.0), 0.0])
                     } else {
-                        Padding::from([ui.gap(10.0), ui.gap(12.0)])
+                        Padding::from([ui.gap(9.0), ui.gap(12.0)])
                     })
                     .style(style::nav_button(ui.c, selected))
                     .on_press(Message::Nav(page)),
@@ -1625,7 +1639,7 @@ impl App {
             UiLanguage::English => UiLanguage::Bangla,
         };
         let language = button(
-            widgets::bold(
+            widgets::txt(
                 ui.t(s::SWITCH_TO_OTHER_LANGUAGE),
                 if compact { ui.small() } else { ui.body() },
             )
@@ -1633,35 +1647,30 @@ impl App {
             .align_x(Alignment::Center),
         )
         .width(Length::Fill)
-        .padding(if compact {
-            Padding::from([ui.gap(12.0), ui.gap(4.0)])
-        } else {
-            ui.button_padding()
-        })
+        .padding([ui.gap(8.0), ui.gap(4.0)])
         .style(style::secondary_button(ui.c))
         .on_press(Message::SetLanguage(other_language));
-        let mut col = column![header, nav, space().height(Length::Fill), language]
-            .spacing(ui.gap(if compact { 14.0 } else { 20.0 }))
-            .padding(ui.gap(if compact { 10.0 } else { 18.0 }))
-            .height(Length::Fill);
-        if !compact {
-            col = col.push(
-                widgets::txt(
-                    ui.fill(s::VERSION, &[&ui.num(avro_shared::VERSION)]),
-                    ui.small(),
-                )
-                .color(ui.c.on_sidebar),
-            );
-        }
-        container(widgets::scroll(ui, col))
+        let pad = ui.gap(if compact { 8.0 } else { 14.0 });
+        let top = column![header, nav].spacing(ui.gap(20.0)).padding(pad);
+        let edge = container(space())
+            .width(ui.c.hairline())
+            .height(Length::Fill)
+            .style(style::fill(ui.c.line));
+        row![
+            container(column![
+                widgets::scroll_with(ui, top, if compact { 6 } else { 12 }),
+                container(language).padding(pad)
+            ])
             .width(if compact {
                 ui.compact_sidebar_width()
             } else {
                 ui.sidebar_width()
             })
             .height(Length::Fill)
-            .style(style::sidebar(ui.c))
-            .into()
+            .style(style::fill(ui.c.sidebar)),
+            edge
+        ]
+        .into()
     }
 }
 

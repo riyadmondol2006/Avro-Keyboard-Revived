@@ -1,14 +1,14 @@
 //! "How to switch between Bangla and English", shown with drawn keys
-//! (`[Windows] + [Space]`, `[F12]`) instead of a long sentence. Used by the
-//! home page, the help page and the welcome guide.
+//! (`[Windows] + [Space]`, `[F12]`) instead of long sentences. Used by the
+//! home page and the welcome guide.
 
-use iced::widget::{column, container, row, text};
+use iced::widget::{column, container, row};
 use iced::{Alignment, Element, Length, Padding};
 
 use super::icons::{self, Glyph};
 use super::strings as s;
 use super::style;
-use super::widgets::{self as w, Ui};
+use super::widgets::{self as w, Row, Ui};
 use super::{App, Message};
 use crate::platform;
 
@@ -66,25 +66,24 @@ pub fn shortcut_keys(spec: &str) -> Vec<Key> {
 
 /// A drawn key cap: a light face on a darker lower edge.
 pub fn keycap<'a>(ui: Ui, key: &Key) -> Element<'a, Message> {
-    let size = ui.body() * 1.15;
+    let size = ui.body();
     let label: Element<'a, Message> = match key {
         Key::Logo(name) => row![
-            icons::line(Glyph::WindowsLogo, ui.c.text, size * 0.9),
+            icons::line(Glyph::WindowsLogo, ui.c.text, size * 0.85),
             w::bold(*name, size).color(ui.c.text)
         ]
-        .spacing(ui.gap(8.0))
+        .spacing(ui.gap(7.0))
         .align_y(Alignment::Center)
         .into(),
         Key::Name(name) => w::bold(name.clone(), size).color(ui.c.text).into(),
     };
     let wide = matches!(key, Key::Name(n) if n == "Space");
     let face = container(label)
-        .padding([ui.gap(8.0), ui.gap(if wide { 44.0 } else { 16.0 })])
-        .center_x(Length::Shrink)
+        .padding([ui.gap(5.0), ui.gap(if wide { 30.0 } else { 13.0 })])
         .style(style::keycap_face(ui.c));
     container(face)
         .padding(Padding {
-            bottom: ui.gap(5.0),
+            bottom: 3.0,
             ..Padding::ZERO
         })
         .style(style::keycap_edge(ui.c))
@@ -93,128 +92,113 @@ pub fn keycap<'a>(ui: Ui, key: &Key) -> Element<'a, Message> {
 
 /// Key caps joined with "+".
 fn combo<'a>(ui: Ui, keys: &[Key]) -> Element<'a, Message> {
-    let mut r = row![].spacing(ui.gap(10.0)).align_y(Alignment::Center);
+    let mut r = row![].spacing(ui.gap(8.0)).align_y(Alignment::Center);
     for (i, k) in keys.iter().enumerate() {
         if i > 0 {
-            r = r.push(text("+").size(ui.h2()).color(ui.c.text));
+            r = r.push(w::muted(ui, "+"));
         }
         r = r.push(keycap(ui, k));
     }
     r.into()
 }
 
-/// One line: a short caption and the keys to press.
-fn step<'a>(ui: Ui, caption: String, keys: &[Key]) -> Element<'a, Message> {
-    let mut col = column![
-        w::bold(caption, ui.body()).color(ui.c.text),
-        combo(ui, keys)
-    ]
-    .spacing(ui.gap(10.0));
-    if keys.len() > 1 {
-        col = col.push(w::muted(ui, ui.t(s::SWITCH_HOLD_HINT)));
-    }
-    col.into()
+/// The switch of the floating bar, as it looks on the screen.
+fn bar_picture<'a>(ui: Ui) -> Element<'a, Message> {
+    let half = |text| container(w::bold(text, ui.small())).padding([ui.gap(4.0), ui.gap(11.0)]);
+    container(row![
+        half("বাংলা").style(style::chosen(ui.c)),
+        half("English").style(move |_: &iced::Theme| container::Style {
+            text_color: Some(ui.c.muted),
+            ..Default::default()
+        }),
+    ])
+    .padding(2)
+    .style(style::segments(ui.c))
+    .into()
 }
 
-/// The whole explanation, ready to put in a card.
-pub fn view<'a>(app: &App, ui: Ui) -> Element<'a, Message> {
-    // On Windows the system keys pick the Bangla keyboard and the switch key
-    // then goes between Bangla and English; elsewhere both do the same job.
-    panel(
-        ui,
-        platform::how_to_switch(),
-        &app.config.ui.toggle_shortcut,
-        cfg!(target_os = "windows"),
-        platform::HAS_TOP_BAR && app.config.ui.show_top_bar,
+/// One way to switch: what to do, and a picture of it.
+fn way<'a>(ui: Ui, text: s::T, keys: Option<&[Key]>, picture: Element<'a, Message>) -> Row<'a> {
+    // Two keys at once is hard to explain to a beginner: say how.
+    let hold = keys.is_some_and(|k| k.len() > 1);
+    let mut texts = column![w::body(ui, ui.t(text))].spacing(ui.gap(2.0));
+    if hold {
+        texts = texts.push(w::note(ui, ui.t(s::SWITCH_HOLD_HINT)));
+    }
+    Row::plain(
+        row![texts.width(Length::Fill), picture]
+            .spacing(ui.gap(14.0))
+            .align_y(Alignment::Center),
     )
 }
 
-/// The explanation for a given system sentence (Bangla, English) and
-/// switch key setting; separate from [`view`] so the screenshots can show
-/// every platform.
-pub fn panel<'a>(
-    ui: Ui,
-    (bn, en): (&'static str, &'static str),
-    toggle_shortcut: &str,
-    two_steps: bool,
-    floating_bar: bool,
-) -> Element<'a, Message> {
-    let sentence = match ui.lang {
-        avro_shared::UiLanguage::Bangla => bn,
-        avro_shared::UiLanguage::English => en,
-    };
-    let toggle = shortcut_keys(toggle_shortcut);
-    let system = system_keys(en);
+/// What the panel has to explain on this computer.
+#[derive(Debug, Clone, Copy)]
+pub struct Ways<'s> {
+    /// The system's own way, as a sentence (Bangla, English).
+    pub system: (&'static str, &'static str),
+    /// Our own key (`config.ui.toggle_shortcut`).
+    pub key: &'s str,
+    /// The floating bar is on the screen.
+    pub bar: bool,
+    /// Our key works while another keyboard is active, so the system's
+    /// shortcut is not needed.
+    pub key_works_everywhere: bool,
+}
 
-    let title = row![
-        icons::line(Glyph::ArrowBoth, ui.c.text, ui.icon() * 1.2),
-        w::h2(ui, ui.t(s::SWITCH_TITLE))
-    ]
-    .spacing(ui.gap(12.0))
-    .align_y(Alignment::Center);
-    let mut col = column![title].spacing(ui.gap(20.0));
+/// The explanation as a group of rows.
+pub fn view<'a>(app: &App, ui: Ui) -> Element<'a, Message> {
+    let c = &app.config.ui;
+    panel(
+        ui,
+        Ways {
+            system: platform::how_to_switch(),
+            key: &c.toggle_shortcut,
+            bar: app.windows && c.show_top_bar,
+            key_works_everywhere: app.windows && c.start_with_windows,
+        },
+    )
+}
 
-    if floating_bar {
-        // The same green button as on the floating bar.
-        let button = container(w::bold("বাংলা", ui.body() * 1.1).color(ui.c.on_primary))
-            .padding([ui.gap(4.0), ui.gap(16.0)])
-            .style(style::candidate_selected(ui.c));
-        col = col.push(
-            row![
-                button,
-                w::bold(ui.t(s::SWITCH_BAR), ui.body() * 1.1)
-                    .color(ui.c.text)
-                    .width(Length::Fill)
-            ]
-            .spacing(ui.gap(14.0))
-            .align_y(Alignment::Center),
-        );
-        col = col.push(w::muted(ui, ui.t(s::SWITCH_BAR_DESC)));
-        col = col.push(w::bold(ui.t(s::SWITCH_OR_KEYBOARD), ui.body()).color(ui.c.text));
+/// Separate from [`view`] so the screenshots can show every platform.
+pub fn panel<'a>(ui: Ui, ways: Ways) -> Element<'a, Message> {
+    let (bn, en) = ways.system;
+    let key = shortcut_keys(ways.key);
+    let mut rows = Vec::new();
+    if ways.bar {
+        rows.push(way(ui, s::SWITCH_BAR, None, bar_picture(ui)));
     }
-
-    let mut n = 0;
-    let mut numbered = |t: s::T| -> String {
-        if two_steps && !toggle.is_empty() {
-            n += 1;
-            format!("{}. {}", ui.num(n), ui.t(t))
+    if !key.is_empty() {
+        let text = if ways.bar {
+            s::SWITCH_OR_KEY
         } else {
-            ui.t(t).to_string()
-        }
-    };
-    match &system {
-        Some(keys) => {
-            let caption = if two_steps {
-                numbered(s::SWITCH_FIRST_CHOOSE)
-            } else {
-                numbered(s::SWITCH_SYSTEM)
-            };
-            col = col.push(step(ui, caption, keys));
-        }
-        None if !sentence.is_empty() => {
-            col = col.push(w::bold(sentence, ui.body() * 1.1).color(ui.c.text));
-        }
-        None => {}
-    }
-    if !toggle.is_empty() {
-        let caption = if two_steps {
-            numbered(s::SWITCH_THEN_TOGGLE)
-        } else if system.is_some() {
-            ui.t(s::SWITCH_OR_KEY).to_string()
-        } else {
-            ui.t(s::SWITCH_SYSTEM).to_string()
+            s::SWITCH_KEY
         };
-        col = col.push(step(ui, caption, &toggle));
+        rows.push(way(ui, text, Some(&key), combo(ui, &key)));
     }
-    // The full sentence adds details such as the taskbar button, unless it
-    // names a switch key the user has since changed.
-    let sentence_agrees = !sentence.contains("F12") || toggle == shortcut_keys("F12");
-    // On Linux the sentence only repeats the keys drawn above.
-    let repeats = en.contains("Super");
-    if system.is_some() && sentence_agrees && !repeats && !sentence.is_empty() {
-        col = col.push(w::muted(ui, sentence));
+    if key.is_empty() || !ways.key_works_everywhere {
+        match system_keys(en) {
+            Some(keys) if keys != key => {
+                let text = if rows.is_empty() {
+                    s::SWITCH_KEY
+                } else {
+                    s::SWITCH_SYSTEM
+                };
+                rows.push(way(ui, text, Some(&keys), combo(ui, &keys)));
+            }
+            Some(_) => {}
+            None => {
+                let sentence = match ui.lang {
+                    avro_shared::UiLanguage::Bangla => bn,
+                    avro_shared::UiLanguage::English => en,
+                };
+                if !sentence.is_empty() {
+                    rows.push(Row::plain(w::body(ui, sentence)));
+                }
+            }
+        }
     }
-    col.into()
+    w::group(ui, rows)
 }
 
 #[cfg(test)]

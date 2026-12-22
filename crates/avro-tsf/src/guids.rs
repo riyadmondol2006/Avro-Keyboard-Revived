@@ -16,6 +16,11 @@ pub const COMPARTMENT_MODE: GUID = GUID::from_u128(0xc3aabfc5_c92f_433c_91a5_715
 /// Global compartment the floating bar bumps after it changed the settings
 /// file, so every application applies the change at once.
 pub const COMPARTMENT_RELOAD: GUID = GUID::from_u128(0xe82c8d8d_a1af_4070_ba6b_d33403f4babd);
+/// Global compartment with the id of the thread that has the keyboard focus
+/// and uses the Avro keyboard (0 = none). Windows' own keyboard ids cannot
+/// tell: with Avro on they may still name the English keyboard, or name a
+/// Bangla one that is not Avro.
+pub const COMPARTMENT_ACTIVE: GUID = GUID::from_u128(0x5d1c0f7e_93b4_4f8a_a6c5_1c9f2b7d4e60);
 /// Preserved key: the Bangla/English shortcut.
 pub const PRESERVED_TOGGLE: GUID = GUID::from_u128(0x65ecbfe7_55cc_4118_bc91_7af08b3dde3d);
 /// Preserved key: the Unicode / Bijoy (ANSI) output shortcut.

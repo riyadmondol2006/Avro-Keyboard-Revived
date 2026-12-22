@@ -39,7 +39,9 @@ use windows_core::{BOOL, ComObject, GUID, IUnknown, IUnknownImpl, Interface, Ref
 
 use crate::candidate::{self, Banner, CandidateWindow, Sign, Style};
 use crate::edit;
-use crate::guids::{COMPARTMENT_MODE, COMPARTMENT_RELOAD, PRESERVED_OUTPUT, PRESERVED_TOGGLE};
+use crate::guids::{
+    COMPARTMENT_ACTIVE, COMPARTMENT_MODE, COMPARTMENT_RELOAD, PRESERVED_OUTPUT, PRESERVED_TOGGLE,
+};
 use crate::keys;
 use crate::langbar::{ButtonHost, LangBarButton};
 use crate::util::{LogLimit, guard, variant_as_i4, variant_i4, warn_limited, wide};
@@ -144,6 +146,7 @@ pub struct TextService {
     thread_focus_cookie: Cell<u32>,
     mode_cookie: Cell<u32>,
     mode_compartment: RefCell<Option<ITfCompartment>>,
+    active_compartment: RefCell<Option<ITfCompartment>>,
     reload_cookie: Cell<u32>,
     reload_compartment: RefCell<Option<ITfCompartment>>,
     composition: RefCell<Option<ITfComposition>>,
@@ -178,6 +181,7 @@ impl TextService {
             thread_focus_cookie: Cell::new(TF_INVALID_COOKIE),
             mode_cookie: Cell::new(TF_INVALID_COOKIE),
             mode_compartment: RefCell::new(None),
+            active_compartment: RefCell::new(None),
             reload_cookie: Cell::new(TF_INVALID_COOKIE),
             reload_compartment: RefCell::new(None),
             composition: RefCell::new(None),
@@ -567,6 +571,27 @@ impl TextService_Impl {
         unsafe { GetWindowThreadProcessId(GetForegroundWindow(), None) == GetCurrentThreadId() }
     }
 
+    /// Tell the floating bar that this thread uses the Avro keyboard, or no
+    /// longer does (see [`COMPARTMENT_ACTIVE`]).
+    fn announce_active(&self, active: bool) {
+        let Some(c) = self.active_compartment.borrow().clone() else {
+            return;
+        };
+        let me = unsafe { GetCurrentThreadId() } as i32;
+        unsafe {
+            let known = c.GetValue().ok().and_then(|v| variant_as_i4(&v));
+            // Another program may have taken over already: leave that alone.
+            let new = match (active, known == Some(me)) {
+                (true, false) => me,
+                (false, true) => 0,
+                _ => return,
+            };
+            if let Err(e) = c.SetValue(self.client_id.get(), &variant_i4(new)) {
+                log::debug!("could not announce the keyboard: {e}");
+            }
+        }
+    }
+
     fn show_mode_banner(&self) {
         if self.ui.get().show_mode_banner {
             self.show_sign(match self.engine.borrow().mode() {
@@ -931,6 +956,8 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
         guard("Deactivate", || {
             self.finish_composition();
             self.save_choices(true);
+            self.announce_active(false);
+            self.active_compartment.borrow_mut().take();
             keys::forget_held_key();
             let tm = self.thread_mgr.borrow_mut().take();
             if let Some(tm) = tm {
@@ -1037,6 +1064,11 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                         if let Ok(c) = csrc.AdviseSink(&ITfCompartmentEventSink::IID, &csink) {
                             self.mode_cookie.set(c);
                         }
+                    }
+                    *self.active_compartment.borrow_mut() =
+                        gcm.GetCompartment(&COMPARTMENT_ACTIVE).ok();
+                    if self.has_focus() {
+                        self.announce_active(true);
                     }
                     if let Ok(rcomp) = gcm.GetCompartment(&COMPARTMENT_RELOAD)
                         && let Ok(rsrc) = rcomp.cast::<ITfSource>()
@@ -1281,6 +1313,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
 impl ITfThreadFocusSink_Impl for TextService_Impl {
     fn OnSetThreadFocus(&self) -> windows_core::Result<()> {
         guard("OnSetThreadFocus", || {
+            self.announce_active(true);
             if self.engine.borrow().is_composing() {
                 self.update_candidates();
             }
@@ -1290,6 +1323,7 @@ impl ITfThreadFocusSink_Impl for TextService_Impl {
 
     fn OnKillThreadFocus(&self) -> windows_core::Result<()> {
         guard("OnKillThreadFocus", || {
+            self.announce_active(false);
             self.hide_candidates();
             Ok(())
         })

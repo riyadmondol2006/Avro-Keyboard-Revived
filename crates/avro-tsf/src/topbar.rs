@@ -45,7 +45,7 @@ use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Controls::{
     ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, TOOLTIPS_CLASSW, TTF_SUBCLASS,
-    TTM_ACTIVATE, TTM_ADDTOOLW, TTM_DELTOOLW, TTM_SETMAXTIPWIDTH, TTS_ALWAYSTIP, TTS_NOPREFIX,
+    TTM_ADDTOOLW, TTM_DELTOOLW, TTM_POP, TTM_SETMAXTIPWIDTH, TTS_ALWAYSTIP, TTS_NOPREFIX,
     TTTOOLINFOW, WM_MOUSELEAVE,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -61,7 +61,8 @@ use windows_core::{GUID, HRESULT, Interface, PCWSTR, PWSTR, implement, s, w};
 use crate::bar_look::{Bubble, Layout, Look, PARTS, Part};
 use crate::candidate::{dpi, make_font, work_area};
 use crate::guids::{
-    CLSID_TEXT_SERVICE, COMPARTMENT_MODE, COMPARTMENT_RELOAD, LANGID_BN_BD, LANGID_BN_IN,
+    CLSID_TEXT_SERVICE, COMPARTMENT_ACTIVE, COMPARTMENT_MODE, COMPARTMENT_RELOAD, LANGID_BN_BD,
+    LANGID_BN_IN,
 };
 use crate::hotkey::{self, GlobalKey};
 use crate::menu::{self, Menu};
@@ -99,6 +100,13 @@ const TIMER_TICK: usize = 1;
 const TIMER_ACTIVATION: usize = 2;
 const TIMER_HINT: usize = 3;
 const TIMER_SLIDE: usize = 4;
+const TIMER_SETTLE: usize = 5;
+
+/// How long one way of switching the keyboard gets before the next is tried.
+const SWITCH_CHECK_MS: u32 = 600;
+
+/// How long Avro must be off before the bar says so.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// How long the switch slides.
 const SLIDE_MS: f32 = 150.0;
@@ -218,8 +226,11 @@ struct Tsf {
     client: u32,
     mode: ITfCompartment,
     reload: Option<ITfCompartment>,
+    /// Which thread uses the Avro keyboard, as our text service tells.
+    active: Option<ITfCompartment>,
     mode_cookie: u32,
     reload_cookie: u32,
+    active_cookie: u32,
     profile_cookie: u32,
 }
 
@@ -237,6 +248,7 @@ impl Tsf {
             let gcm = tm.GetGlobalCompartment()?;
             let mode = gcm.GetCompartment(&COMPARTMENT_MODE)?;
             let reload = gcm.GetCompartment(&COMPARTMENT_RELOAD).ok();
+            let active = gcm.GetCompartment(&COMPARTMENT_ACTIVE).ok();
             let sink: ITfCompartmentEventSink = Sink.into();
             let advise = |c: &ITfCompartment| {
                 c.cast::<ITfSource>()
@@ -245,6 +257,7 @@ impl Tsf {
             };
             let mode_cookie = advise(&mode);
             let reload_cookie = reload.as_ref().map_or(TF_INVALID_COOKIE, advise);
+            let active_cookie = active.as_ref().map_or(TF_INVALID_COOKIE, advise);
             let psink: ITfInputProcessorProfileActivationSink = sink.cast()?;
             let profile_cookie = tm
                 .cast::<ITfSource>()
@@ -255,8 +268,10 @@ impl Tsf {
                 client,
                 mode,
                 reload,
+                active,
                 mode_cookie,
                 reload_cookie,
+                active_cookie,
                 profile_cookie,
             })
         }
@@ -266,6 +281,12 @@ impl Tsf {
     fn mode_is_bangla(&self) -> bool {
         let v = unsafe { self.mode.GetValue().ok() };
         v.and_then(|v| variant_as_i4(&v)) != Some(MODE_ENGLISH)
+    }
+
+    /// The thread our text service says it is typing in.
+    fn active_thread(&self) -> Option<u32> {
+        let v = unsafe { self.active.as_ref()?.GetValue().ok()? };
+        variant_as_i4(&v).map(|t| t as u32).filter(|t| *t != 0)
     }
 
     fn set_mode(&self, bangla: bool) {
@@ -295,16 +316,16 @@ impl Tsf {
 impl Drop for Tsf {
     fn drop(&mut self) {
         unsafe {
-            if self.mode_cookie != TF_INVALID_COOKIE
-                && let Ok(s) = self.mode.cast::<ITfSource>()
-            {
-                let _ = s.UnadviseSink(self.mode_cookie);
-            }
-            if self.reload_cookie != TF_INVALID_COOKIE
-                && let Some(s) = self.reload.as_ref()
-                && let Ok(s) = s.cast::<ITfSource>()
-            {
-                let _ = s.UnadviseSink(self.reload_cookie);
+            for (compartment, cookie) in [
+                (Some(&self.mode), self.mode_cookie),
+                (self.reload.as_ref(), self.reload_cookie),
+                (self.active.as_ref(), self.active_cookie),
+            ] {
+                if cookie != TF_INVALID_COOKIE
+                    && let Some(s) = compartment.and_then(|c| c.cast::<ITfSource>().ok())
+                {
+                    let _ = s.UnadviseSink(cookie);
+                }
             }
             if self.profile_cookie != TF_INVALID_COOKIE
                 && let Ok(s) = self.tm.cast::<ITfSource>()
@@ -316,20 +337,56 @@ impl Drop for Tsf {
     }
 }
 
-/// Language of the keyboard used by the window the user is typing in.
-fn foreground_keyboard(bar: HWND) -> Option<u32> {
+/// The window the user is typing in; `None` if it is one of ours (or none).
+fn foreground_window() -> Option<HWND> {
     unsafe {
         let fg = GetForegroundWindow();
-        if fg.0.is_null() || fg == bar {
-            return None;
-        }
         let mut pid = 0u32;
         let tid = GetWindowThreadProcessId(fg, Some(&mut pid));
-        if tid == 0 || pid == std::process::id() {
-            return None;
-        }
-        Some(GetKeyboardLayout(tid).0 as usize as u32)
+        (tid != 0 && pid != std::process::id()).then_some(fg)
     }
+}
+
+/// Does `thread` handle the keyboard for the foreground window `window`?
+/// Usually it is the window's own thread, but a program can keep the focus
+/// in another one, and Store apps sit in a frame that belongs to Windows.
+fn types_into(thread: u32, window: HWND) -> bool {
+    let owner = |h: HWND| unsafe { GetWindowThreadProcessId(h, None) };
+    if owner(window) == thread {
+        return true;
+    }
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        if GetGUIThreadInfo(0, &mut info).is_ok() && owner(info.hwndFocus) == thread {
+            return true;
+        }
+        FindWindowExW(
+            Some(window),
+            None,
+            w!("Windows.UI.Core.CoreWindow"),
+            PCWSTR::null(),
+        )
+        .is_ok_and(|core| owner(core) == thread)
+    }
+}
+
+/// Is the Avro keyboard on where the user types? Our text service says so
+/// itself; the keyboard id is only asked for programs that still run the
+/// text service of an older version, which does not.
+fn avro_is_on(tsf: Option<&Tsf>, window: HWND) -> bool {
+    if tsf
+        .and_then(|t| t.active_thread())
+        .is_some_and(|thread| types_into(thread, window))
+    {
+        return true;
+    }
+    let hkl = window_hkl(window);
+    // "Bangla (India)" with a US layout underneath can be a plain keyboard
+    // that types English, so it proves nothing.
+    is_avro_hkl(hkl) && (hkl & 0xffff) as u16 != LANGID_BN_IN
 }
 
 /// Is this keyboard id (language in the low half, layout underneath in the
@@ -429,17 +486,68 @@ fn press(keys: &[(VIRTUAL_KEY, bool)]) {
     }
 }
 
-/// Make sure the Avro keyboard is in the user's keyboards (adding it if
-/// needed) and return its entries in the user's keyboard list, best first.
-fn prepare_avro_keyboard() -> Vec<HKL> {
+/// One way of switching the window to the Avro keyboard.
+#[derive(Clone, Copy)]
+enum Step {
+    /// Ask Windows to use it everywhere.
+    Everywhere(u16, GUID),
+    /// Ask the window itself, as the system's own language switcher does.
+    Window(HKL),
+    /// Press the keys people press.
+    Keys,
+}
+
+/// The ways to switch, best first. Adds the Avro keyboard to the user's
+/// keyboards if it is not there. Empty: it is not installed properly.
+///
+/// Each one is checked before the next is tried, because which of them
+/// Windows accepts depends on the computer (seen on the build machines).
+fn ways_to_switch() -> Vec<Step> {
     if enabled_avro_profile().is_none() {
         log::info!("the Avro keyboard is not in the user's keyboards: adding it");
         if let Err(e) = register::enable_for_current_user() {
             log::warn!("could not add the keyboard: {e}");
         }
     }
+    let Some((language, profile)) = enabled_avro_profile() else {
+        return Vec::new();
+    };
     avro_languages(true);
-    avro_keyboard_entries()
+    let mut steps = vec![Step::Everywhere(language, profile)];
+    steps.extend(avro_keyboard_entries().into_iter().map(Step::Window));
+    // Enough presses to go once round every language in the list.
+    let presses = unsafe { GetKeyboardLayoutList(None) }.clamp(1, 6) as usize;
+    steps.extend(std::iter::repeat_n(Step::Keys, presses));
+    steps
+}
+
+fn take_step(step: Step, window: HWND) {
+    match step {
+        Step::Everywhere(language, profile) => {
+            let r = unsafe {
+                CoCreateInstance::<_, ITfInputProcessorProfileMgr>(
+                    &CLSID_TF_InputProcessorProfiles,
+                    None,
+                    CLSCTX_INPROC_SERVER,
+                )
+                .and_then(|mgr| {
+                    mgr.ActivateProfile(
+                        TF_PROFILETYPE_INPUTPROCESSOR,
+                        language,
+                        &CLSID_TEXT_SERVICE,
+                        &profile,
+                        HKL::default(),
+                        TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE,
+                    )
+                })
+            };
+            log::info!("switching to the Avro keyboard everywhere: {r:?}");
+        }
+        Step::Window(hkl) => request_keyboard(window, hkl),
+        // Only into the window the user is typing in.
+        Step::Keys if foreground_window() == Some(window) => press_language_hotkey(),
+        Step::Keys => {}
+    }
 }
 
 /// The full keyboard id (HKL) of a window's thread, for the log.
@@ -469,10 +577,6 @@ fn enabled_avro_profile() -> Option<(u16, GUID)> {
 
 /// The Avro keyboard's entries in the user's keyboard list, Bangla
 /// (Bangladesh) first, then Bangla (India).
-///
-/// Which one Windows accepts depends on the machine (seen on CI: some
-/// accept only the Bangladesh entry, others only the India one), so the bar
-/// tries them in turn and checks each time.
 fn avro_keyboard_entries() -> Vec<HKL> {
     let list = unsafe {
         let n = GetKeyboardLayoutList(None);
@@ -616,8 +720,11 @@ struct Bar {
     press: Option<Press>,
     tracking_leave: bool,
     menu_open: bool,
+    tooltips_on: bool,
     /// The Avro (or another Bangla) keyboard is active where the user types.
     keyboard_bangla: bool,
+    /// Since when no program has said it uses Avro (see `read_state`).
+    off_since: Option<std::time::Instant>,
     mode_bangla: bool,
     /// Where the switch is drawn: 0.0 on বাংলা, 1.0 on English.
     at: f32,
@@ -625,13 +732,9 @@ struct Bar {
     /// A video or game fills the screen: stay out of the way.
     fullscreen: bool,
     visible: bool,
-    /// After asking to switch keyboards: the window, to re-check it.
-    pending_activation: HWND,
-    /// The Avro keyboard entries still to try if the window did not take
-    /// the one asked for.
-    pending_keyboards: Vec<HKL>,
-    /// Then: how many more times to press the language keys.
-    hotkey_presses: u32,
+    /// On the way to the Avro keyboard: the window, and what to try next if
+    /// it does not get there.
+    switching: Option<(HWND, std::vec::IntoIter<Step>)>,
     ticks: u32,
     /// The program file and its time when the bar started: a newer file
     /// means an automatic update replaced it.
@@ -694,17 +797,43 @@ impl Bar {
         }
     }
 
+    /// Is the Avro keyboard on where the user types? `None`: in one of our
+    /// own windows.
+    fn avro_is_on(&self) -> Option<bool> {
+        foreground_window().map(|w| avro_is_on(self.tsf.as_ref(), w))
+    }
+
     /// Re-read the mode and the active keyboard. Returns true if what the
     /// bar shows changed.
     fn read_state(&mut self) -> bool {
         let before = self.seen();
         self.caps_lock = unsafe { GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 };
-        // While a keyboard switch is on its way, trust it (checked again
-        // shortly by `check_activation`).
-        if self.pending_activation.0.is_null()
-            && let Some(hkl) = foreground_keyboard(self.hwnd)
-        {
-            self.keyboard_bangla = is_avro_hkl(hkl);
+        match self.avro_is_on() {
+            Some(true) => {
+                self.keyboard_bangla = true;
+                self.off_since = None;
+            }
+            // While a keyboard switch is on its way, trust it (checked again
+            // shortly by `check_activation`).
+            Some(false) if self.keyboard_bangla && self.switching.is_none() => {
+                // Going from one program to the next, there is a moment when
+                // neither has said it uses Avro: do not flicker.
+                match self.off_since {
+                    Some(t) if t.elapsed() >= SETTLE => {
+                        self.keyboard_bangla = false;
+                        self.off_since = None;
+                    }
+                    Some(_) => {}
+                    None => self.off_since = Some(std::time::Instant::now()),
+                }
+                if self.off_since.is_some() {
+                    let ms = SETTLE.as_millis() as u32 + 20;
+                    unsafe {
+                        SetTimer(Some(self.hwnd), TIMER_SETTLE, ms, None);
+                    }
+                }
+            }
+            _ => {}
         }
         if let Some(t) = &self.tsf {
             self.mode_bangla = t.mode_is_bangla();
@@ -738,12 +867,11 @@ impl Bar {
     /// Listen for the Bangla / English key only while no text service of
     /// ours gets it: another keyboard is active. Games keep all their keys.
     fn sync_key(&mut self) {
-        let wanted = match foreground_keyboard(self.hwnd) {
-            Some(_) if self.fullscreen => None,
-            Some(hkl) if is_avro_hkl(hkl) => None,
-            Some(_) => hotkey::global_key(&self.cfg().ui.toggle_shortcut),
-            // One of our own windows, or none: leave it as it is.
-            None => return,
+        let on = self.keyboard_bangla && self.switching.is_none();
+        let wanted = if on || self.fullscreen {
+            None
+        } else {
+            hotkey::global_key(&self.cfg().ui.toggle_shortcut)
         };
         self.key.set(self.hwnd, wanted, WM_APP_KEY);
     }
@@ -871,7 +999,7 @@ fn redraw(hwnd: HWND) {
 fn apply_layout(hwnd: HWND) {
     // The hint points at the old place of the switch.
     close_hint(hwnd);
-    let Some((tooltip, tips, points, visible)) = with_bar(|b| {
+    let Some((tooltip, points, visible)) = with_bar(|b| {
         let look = b.look();
         b.layout = look.layout();
         let at = if b.press.as_ref().is_some_and(|p| p.dragging) {
@@ -887,7 +1015,7 @@ fn apply_layout(hwnd: HWND) {
             c.present(hwnd, at);
         }
         b.visible = b.wants_visible();
-        (b.tooltip, b.tooltips(), 10.0 * look.size, b.visible)
+        (b.tooltip, 10.0 * look.size, b.visible)
     }) else {
         return;
     };
@@ -910,7 +1038,7 @@ fn apply_layout(hwnd: HWND) {
             );
         }
     }
-    set_tooltips(hwnd, tooltip, &tips);
+    update_tooltips(hwnd);
 }
 
 /// Show the bar above everything, or hide it.
@@ -978,12 +1106,29 @@ fn set_tooltips(hwnd: HWND, tooltip: HWND, tips: &[(usize, RECT, String)]) {
 
 /// After a click the tooltips stay away until the mouse leaves the bar:
 /// they would cover the menu.
-fn allow_tooltips(on: bool) {
-    if let Some(tooltip) = with_bar(|b| b.tooltip)
-        && !tooltip.0.is_null()
-    {
+fn allow_tooltips(hwnd: HWND, on: bool) {
+    if with_bar(|b| std::mem::replace(&mut b.tooltips_on, on)) == Some(!on) {
+        update_tooltips(hwnd);
+    }
+}
+
+/// Give the tooltip window the texts and places of now (none while they are
+/// kept away).
+fn update_tooltips(hwnd: HWND) {
+    let Some((tooltip, tips)) = with_bar(|b| {
+        let tips = if b.tooltips_on {
+            b.tooltips()
+        } else {
+            Vec::new()
+        };
+        (b.tooltip, tips)
+    }) else {
+        return;
+    };
+    set_tooltips(hwnd, tooltip, &tips);
+    if tips.is_empty() && !tooltip.0.is_null() {
         unsafe {
-            SendMessageW(tooltip, TTM_ACTIVATE, Some(WPARAM(on as usize)), None);
+            SendMessageW(tooltip, TTM_POP, None, None);
         }
     }
 }
@@ -1148,26 +1293,20 @@ fn set_bangla(hwnd: HWND, bangla: bool) {
         if keyboard_bangla { "on" } else { "off" }
     );
     if bangla && !keyboard_bangla {
-        let fg = unsafe { GetForegroundWindow() };
-        log::info!("the window's keyboard: {:08x}", window_hkl(fg));
-        let mut entries = prepare_avro_keyboard();
-        if entries.is_empty() {
+        let window = foreground_window().unwrap_or_default();
+        log::info!("the window's keyboard: {:08x}", window_hkl(window));
+        let mut steps = ways_to_switch().into_iter();
+        let Some(first) = steps.next() else {
             log::warn!("the Avro keyboard is not in the user's keyboard list");
             // Not installed properly: the settings window explains and
             // offers a one-click fix.
             open_settings();
             return;
-        }
-        request_keyboard(fg, entries.remove(0));
-        // Enough presses to go once round every language in the list.
-        let presses = unsafe { GetKeyboardLayoutList(None) }.clamp(1, 6) as u32;
-        with_bar(|b| {
-            b.pending_activation = fg;
-            b.pending_keyboards = entries;
-            b.hotkey_presses = presses;
-        });
+        };
+        with_bar(|b| b.switching = Some((window, steps)));
+        take_step(first, window);
         unsafe {
-            SetTimer(Some(hwnd), TIMER_ACTIVATION, 800, None);
+            SetTimer(Some(hwnd), TIMER_ACTIVATION, SWITCH_CHECK_MS, None);
         }
     }
     if has_tsf {
@@ -1185,74 +1324,32 @@ fn set_bangla(hwnd: HWND, bangla: bool) {
     refresh(hwnd, Change::Mode);
 }
 
-/// Has the keyboard switch reached the window? If not, ask for the next
-/// Avro keyboard entry; when the window ignores them all, press the
-/// language keys until the Avro keyboard is on.
+/// Has the keyboard switch reached the window? If not, try the next way.
 fn check_activation(hwnd: HWND) {
     unsafe {
         let _ = KillTimer(Some(hwnd), TIMER_ACTIVATION);
     }
-    let Some(fg) = with_bar(|b| b.pending_activation) else {
-        return;
-    };
-    if fg.0.is_null() {
-        return;
-    }
-    let hkl = window_hkl(fg);
-    enum Next {
-        Done,
-        Ask(HKL),
-        Press,
-        GiveUp,
-    }
-    let next = if is_avro_hkl(hkl) {
-        log::info!("the Avro keyboard is on ({hkl:08x})");
-        Next::Done
-    } else {
-        with_bar(|b| {
-            if !b.pending_keyboards.is_empty() {
-                Next::Ask(b.pending_keyboards.remove(0))
-            } else if b.hotkey_presses > 0 {
-                b.hotkey_presses -= 1;
-                Next::Press
-            } else {
-                Next::GiveUp
-            }
-        })
-        .unwrap_or(Next::GiveUp)
-    };
-    let again = match next {
-        Next::Ask(entry) => {
-            log::info!("the window's keyboard is still {hkl:08x}");
-            request_keyboard(fg, entry);
-            true
+    // (window, next step) while the Avro keyboard is not on yet.
+    let next = with_bar(|b| {
+        let (window, steps) = b.switching.as_mut()?;
+        let window = *window;
+        if avro_is_on(b.tsf.as_ref(), window) {
+            log::info!("the Avro keyboard is on ({:08x})", window_hkl(window));
+        } else if let Some(step) = steps.next() {
+            log::info!("the window's keyboard is still {:08x}", window_hkl(window));
+            return Some((window, step));
+        } else {
+            log::warn!("the window did not switch to the Avro keyboard");
         }
-        Next::Press => {
-            log::info!("the window's keyboard is still {hkl:08x}");
-            // Only into the window the user is typing in.
-            if unsafe { GetForegroundWindow() } == fg {
-                press_language_hotkey();
-                true
-            } else {
-                false
-            }
-        }
-        Next::GiveUp => {
-            log::warn!("the window did not switch to the Avro keyboard ({hkl:08x})");
-            false
-        }
-        Next::Done => false,
-    };
-    if again {
+        b.switching = None;
+        None
+    })
+    .flatten();
+    if let Some((window, step)) = next {
+        take_step(step, window);
         unsafe {
-            SetTimer(Some(hwnd), TIMER_ACTIVATION, 700, None);
+            SetTimer(Some(hwnd), TIMER_ACTIVATION, SWITCH_CHECK_MS, None);
         }
-    } else {
-        with_bar(|b| {
-            b.pending_activation = HWND::default();
-            b.pending_keyboards.clear();
-            b.hotkey_presses = 0;
-        });
     }
     refresh(hwnd, Change::Mode);
 }
@@ -1394,7 +1491,7 @@ fn show_menu(hwnd: HWND, x: Option<i32>) {
     let side = side | if below { TPM_TOPALIGN } else { TPM_BOTTOMALIGN };
 
     let (menu, ids) = main_menu(style, &layout, bn, moved);
-    allow_tooltips(false);
+    allow_tooltips(hwnd, false);
     with_bar(|b| b.menu_open = true);
     // The bar becomes the foreground window while the menu is open, so that
     // a click elsewhere closes it; then the program gets the focus back.
@@ -1410,7 +1507,7 @@ fn show_menu(hwnd: HWND, x: Option<i32>) {
     };
     drop(menu);
     with_bar(|b| b.menu_open = false);
-    allow_tooltips(true);
+    allow_tooltips(hwnd, true);
     match cmd {
         CMD_SETTINGS => open_settings(),
         CMD_RESET_POSITION => {
@@ -1465,7 +1562,7 @@ fn on_key(hwnd: HWND) {
 
 /// Re-read the state; hide over full-screen programs; redraw if needed.
 fn refresh(hwnd: HWND, what: Change) {
-    let Some((changed, relayout, visible, was_visible, tips)) = with_bar(|b| {
+    let Some((changed, relayout, visible, was_visible)) = with_bar(|b| {
         let changed = b.read_state();
         b.fullscreen = fullscreen_app_on(hwnd);
         b.sync_key();
@@ -1474,8 +1571,7 @@ fn refresh(hwnd: HWND, what: Change) {
         let relayout = look.caps != shown(Part::Caps) || look.bijoy != shown(Part::Bijoy);
         let was_visible = b.visible;
         b.visible = b.wants_visible();
-        let tips = (changed && !relayout).then(|| (b.tooltip, b.tooltips()));
-        (changed, relayout, b.visible, was_visible, tips)
+        (changed, relayout, b.visible, was_visible)
     }) else {
         return;
     };
@@ -1494,9 +1590,7 @@ fn refresh(hwnd: HWND, what: Change) {
         apply_layout(hwnd);
     } else if changed {
         redraw(hwnd);
-    }
-    if let Some((tt, tips)) = tips {
-        set_tooltips(hwnd, tt, &tips);
+        update_tooltips(hwnd);
     }
 }
 
@@ -1582,7 +1676,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     b.menu_open || b.press.is_some()
                 });
                 if busy == Some(false) {
-                    allow_tooltips(true);
+                    allow_tooltips(hwnd, true);
                 }
                 redraw(hwnd);
                 LRESULT(0)
@@ -1590,7 +1684,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             WM_LBUTTONDOWN => {
                 // The user found the bar: the hint has done its job.
                 close_hint(hwnd);
-                allow_tooltips(false);
+                allow_tooltips(hwnd, false);
                 let pt = lparam_point(lparam);
                 let mut screen = pt;
                 let _ = ClientToScreen(hwnd, &mut screen);
@@ -1626,7 +1720,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                             clamp_to_screen(r.left, r.top, r.right - r.left, r.bottom - r.top);
                         save_config(|c| c.ui.top_bar_position = Some([x, y]));
                         with_bar(|b| b.watcher.poll());
-                        allow_tooltips(true);
                         apply_layout(hwnd);
                     }
                     Some(Press {
@@ -1656,6 +1749,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     TIMER_ACTIVATION => check_activation(hwnd),
                     TIMER_HINT => close_hint(hwnd),
                     TIMER_SLIDE => on_slide(hwnd),
+                    TIMER_SETTLE => {
+                        let _ = KillTimer(Some(hwnd), TIMER_SETTLE);
+                        refresh(hwnd, Change::Mode);
+                    }
                     _ => {}
                 }
                 LRESULT(0)
@@ -2011,15 +2108,15 @@ pub fn run(at_sign_in: bool) -> i32 {
                 press: None,
                 tracking_leave: false,
                 menu_open: false,
+                tooltips_on: true,
                 keyboard_bangla: false,
+                off_since: None,
                 mode_bangla: true,
                 at: 0.0,
                 slide: None,
                 fullscreen: false,
                 visible: false,
-                pending_activation: HWND::default(),
-                pending_keyboards: Vec::new(),
-                hotkey_presses: 0,
+                switching: None,
                 ticks: 0,
                 exe: exe_stamp(),
                 caps_lock: false,

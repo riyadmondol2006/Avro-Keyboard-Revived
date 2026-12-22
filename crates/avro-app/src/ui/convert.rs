@@ -4,8 +4,8 @@
 //! must send text in Bijoy.
 
 use avro_core::bijoy;
-use iced::widget::{column, container, row, text_editor};
-use iced::{Alignment, Background, Border, Element, Length};
+use iced::widget::{column, container, text_editor};
+use iced::{Element, Length};
 
 use super::strings as s;
 use super::style::{self, NoticeKind};
@@ -68,102 +68,84 @@ pub fn view(app: &App, ui: Ui) -> Element<'_, Message> {
     let has_input = !c.input.text().trim().is_empty();
     let has_output = !c.output.is_empty();
 
+    let direction = w::segments(
+        ui,
+        [
+            (
+                ui.t(s::CONVERT_TO_UNICODE),
+                c.to_unicode,
+                Message::ConvertDirection(true),
+            ),
+            (
+                ui.t(s::CONVERT_TO_BIJOY),
+                !c.to_unicode,
+                Message::ConvertDirection(false),
+            ),
+        ],
+    );
     let editor = text_editor(&c.input)
         .placeholder(ui.t(s::CONVERT_PLACEHOLDER))
         .on_action(Message::ConvertEdit)
-        .size(ui.body() * 1.1)
-        .height(ui.gap(170.0))
+        .size(ui.body())
+        .height(ui.gap(120.0))
         .padding(ui.gap(12.0))
-        .style(move |_, status| {
-            let focused = matches!(status, text_editor::Status::Focused { .. });
-            text_editor::Style {
-                background: Background::Color(ui.c.surface),
-                border: Border {
-                    color: if focused { ui.c.focus } else { ui.c.border },
-                    width: if focused { 3.0 } else { 2.0 },
-                    radius: 10.0.into(),
-                },
-                placeholder: ui.c.muted,
-                value: ui.c.text,
-                selection: ui.c.surface_selected,
-            }
-        });
-
-    let paste_row = row![
-        w::primary(ui, ui.t(s::CONVERT_PASTE), Some(Message::ConvertPaste)),
-        w::secondary(
+        .style(style::editor(ui.c));
+    let input = column![
+        editor,
+        w::buttons(
             ui,
-            ui.t(s::CONVERT_CLEAR),
-            has_input.then_some(Message::ConvertClear)
-        ),
-    ]
-    .spacing(ui.gap(14.0))
-    .wrap()
-    .vertical_spacing(ui.gap(12.0));
-
-    let direction = column![
-        w::choice(
-            ui,
-            c.to_unicode,
-            ui.t(s::CONVERT_TO_UNICODE),
-            vec![w::muted(ui, ui.t(s::CONVERT_TO_UNICODE_DESC)).into()],
-            Message::ConvertDirection(true),
-        ),
-        w::choice(
-            ui,
-            !c.to_unicode,
-            ui.t(s::CONVERT_TO_BIJOY),
-            vec![w::muted(ui, ui.t(s::CONVERT_TO_BIJOY_DESC)).into()],
-            Message::ConvertDirection(false),
+            vec![
+                w::primary(ui, ui.t(s::CONVERT_PASTE), Some(Message::ConvertPaste)),
+                w::secondary(
+                    ui,
+                    ui.t(s::CONVERT_CLEAR),
+                    has_input.then_some(Message::ConvertClear),
+                ),
+            ],
         ),
     ]
     .spacing(ui.gap(12.0));
 
     let result_text = if has_output {
-        w::txt(c.output.as_str(), ui.body() * 1.2)
-            .font(w::font_for(&c.output, false))
-            .color(ui.c.text)
+        w::txt(c.output.as_str(), ui.body() * 1.15).color(ui.c.text)
     } else {
-        w::txt(ui.t(s::CONVERT_EMPTY), ui.body()).color(ui.c.muted)
+        w::muted(ui, ui.t(s::CONVERT_EMPTY))
     };
-    let result = container(result_text)
-        .padding([ui.gap(12.0), ui.gap(16.0)])
-        .width(Length::Fill)
-        .style(style::output_box(ui.c));
-
-    let mut copy_row = row![w::primary(
+    let mut actions = vec![w::primary(
         ui,
         ui.t(s::CONVERT_COPY),
-        has_output.then_some(Message::ConvertCopy)
-    )]
-    .spacing(ui.gap(14.0))
-    .align_y(Alignment::Center);
+        has_output.then_some(Message::ConvertCopy),
+    )];
     if c.copied {
-        copy_row = copy_row.push(w::status_icon(ui, NoticeKind::Ok, ui.gap(36.0)));
-        copy_row = copy_row.push(w::body(ui, ui.t(s::CONVERT_COPIED)).color(ui.c.ok_fg));
+        actions.push(w::status_icon(ui, NoticeKind::Ok, ui.icon() * 1.2));
+        actions.push(
+            w::body(ui, ui.t(s::CONVERT_COPIED))
+                .color(ui.c.ok_fg)
+                .into(),
+        );
     }
-
-    let mut col = column![
-        w::h1(ui, ui.t(s::CONVERT_TITLE)),
-        w::muted(ui, ui.t(s::CONVERT_INTRO)),
-        paste_row,
-        editor,
-        w::h2(ui, ui.t(s::CONVERT_DIRECTION)),
-        direction,
-        w::h2(ui, ui.t(s::CONVERT_RESULT)),
-        result,
-        copy_row,
+    let mut result = column![
+        container(result_text)
+            .padding([ui.gap(12.0), ui.gap(16.0)])
+            .width(Length::Fill)
+            .style(style::tint(ui.c)),
     ]
-    .spacing(ui.gap(16.0));
+    .spacing(ui.gap(12.0));
     if !c.to_unicode && has_output {
-        col = col.push(w::notice(
-            ui,
-            NoticeKind::Info,
-            ui.t(s::CONVERT_BIJOY_NOTE),
-            None,
-        ));
+        result = result.push(w::note(ui, ui.t(s::CONVERT_BIJOY_NOTE)));
     }
-    col.into()
+    let result = result.push(w::buttons(ui, actions));
+
+    w::page(
+        ui,
+        s::CONVERT_TITLE,
+        vec![
+            w::muted(ui, ui.t(s::CONVERT_INTRO)).into(),
+            direction,
+            w::card(ui, input),
+            w::section(ui, ui.t(s::CONVERT_RESULT), w::card(ui, result)),
+        ],
+    )
 }
 
 #[cfg(test)]

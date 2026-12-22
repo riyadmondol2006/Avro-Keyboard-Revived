@@ -8,7 +8,7 @@ use crate::bar_look::{Bubble, Look, Part};
 use crate::candidate::{List, Sign, Style, draw_list, draw_sign};
 use crate::paint::Canvas;
 
-/// Save `<name>.ppm` for every window and state.
+/// Save `<name>.pam` for every window and state.
 pub fn save_all(dir: &Path, dpi: i32) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let bar = Look {
@@ -151,25 +151,29 @@ pub fn save_all(dir: &Path, dpi: i32) -> io::Result<()> {
     Ok(())
 }
 
-/// Put the canvas on a plain light page, half of it a little darker, so the
-/// shadow and the edges can be judged.
+/// Save the canvas with its transparency.
 fn save(dir: &Path, name: &str, canvas: Option<Canvas>) -> io::Result<()> {
     let Some(mut canvas) = canvas else {
         return Err(io::Error::other(format!("could not draw {name}")));
     };
     let (w, h, pixels) = canvas.image();
-    let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
-    for (i, p) in pixels.iter().enumerate() {
-        let page = if i as i32 / w * 2 < h { 0xF6 } else { 0xDF };
+    let mut out =
+        format!("P7\nWIDTH {w}\nHEIGHT {h}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n")
+            .into_bytes();
+    for p in pixels {
         // A menu is copied by GDI, which leaves the opacity at 0.
-        let keep = if name.starts_with("menu") {
-            0
+        let a = if name.starts_with("menu") {
+            255
         } else {
-            255 - (p >> 24)
+            p >> 24
         };
-        for shift in [16, 8, 0] {
-            out.push((((p >> shift) & 0xff) + page * keep / 255).min(255) as u8);
-        }
+        // The colours are stored multiplied by the opacity.
+        out.extend([16, 8, 0].map(|shift| {
+            (((p >> shift) & 0xff) * 255)
+                .checked_div(a)
+                .map_or(0, |v| v.min(255)) as u8
+        }));
+        out.push(a as u8);
     }
-    std::fs::File::create(dir.join(format!("{name}.ppm")))?.write_all(&out)
+    std::fs::File::create(dir.join(format!("{name}.pam")))?.write_all(&out)
 }

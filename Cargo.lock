@@ -244,7 +244,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "avro-app"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "avro-core",
  "avro-shared",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "avro-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "regex",
  "serde",
@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "avro-ibus"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "avro-core",
  "avro-shared",
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "avro-imk"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "avro-core",
  "avro-shared",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "avro-release-tool"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -308,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "avro-shared"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "avro-core",
  "libc",
@@ -319,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "avro-tsf"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "avro-core",
  "avro-shared",

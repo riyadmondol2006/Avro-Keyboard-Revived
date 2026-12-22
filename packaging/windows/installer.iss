@@ -64,7 +64,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 ReadyLabel1=This will install [name/ver] - easy Bangla typing for Windows 7, 8, 10 and 11.
-FinishedLabel=[name] is installed.%n%nTo type Bangla, click the Bangla / English button on the small floating bar at the bottom right of the screen, or press F12.
+FinishedLabel=[name] is installed.%n%nTo type Bangla, press F12 or click the small bar at the top of the screen.
 
 [Files]
 Source: "{#Dist}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion; Check: Is64BitInstallMode

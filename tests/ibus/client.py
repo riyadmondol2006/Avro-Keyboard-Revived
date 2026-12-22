@@ -98,8 +98,22 @@ def edit_config(old, new):
     with open(cfg_path) as f:
         text = f.read()
     assert old in text, (old, text)
-    with open(cfg_path, 'w') as f:
+    # Written whole and then moved into place, as every part of Avro does.
+    with open(cfg_path + '.new', 'w') as f:
         f.write(text.replace(old, new))
+    os.replace(cfg_path + '.new', cfg_path)
+
+
+def wait_for_config(what):
+    """Wait until the engine has saved a change made in its menu (a busy
+    build machine can take a while)."""
+    for _ in range(50):
+        pump(100)
+        with open(cfg_path) as f:
+            if what in f.read():
+                pump(200)
+                return
+    print(f'config.toml never got {what}')
 
 
 # The settings app saves a bigger text size while the engine runs; then the
@@ -124,11 +138,11 @@ check('number pad 1 . Backspace', commits(), ['১ '])
 
 # Fixed layout: keys the layout does not map end the word and are typed.
 ic.property_activate('layout:probhat', IBus.PropState.CHECKED)
-pump(300)
+wait_for_config('layout = "probhat"')
 edit_config('numpad_bangla = true', 'numpad_bangla = false')
 ic.focus_out()
 ic.focus_in()
-pump(300)
+pump(1000)
 commits()
 typ('k')
 check('Probhat: number pad 5 after a word', (key(IBus.KEY_KP_5), commits()), (True, ['ক5']))
@@ -145,7 +159,7 @@ commits()
 check('Right Alt released elsewhere does not stick', (key(IBus.unicode_to_keyval('k')), key(IBus.KEY_space), commits()),
       (True, True, ['ক ']))
 ic.property_activate('layout:avro-phonetic', IBus.PropState.CHECKED)
-pump(300)
+wait_for_config('layout = "avro-phonetic"')
 
 # Password fields get the keys unchanged.
 ic.set_content_type(IBus.InputPurpose.PASSWORD, 0)

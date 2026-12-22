@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.2.0
+
+### New look
+- **Floating bar (Windows), drawn again from nothing.** One switch with both languages on it, বাংলা and
+  English, so it says what is on and what a click gives. Smooth edges, a soft shadow, and nothing else on it
+  except a gear for the menu. It now sits at the top of the screen, where the original Avro had it, unless you
+  drag it somewhere else. Amber labels appear only when they matter: **Caps Lock** (a click turns it off) and
+  **বিজয়** while old Bijoy text is on. Its menu follows the text size you chose.
+- **Suggestion list and the বাংলা / English sign** in the same style.
+- **Settings window:** quiet and tidy. A light sidebar, one white group for each subject, one short line where
+  there used to be a paragraph, and no more boxes inside boxes. Rarely used settings are behind one row. The
+  typing rules have their own page.
+
+### Keys, as in the original Avro (Windows)
+- **F12 gives Bangla from any program**, also while the English keyboard is on. Before, it only worked after
+  choosing the Bangla keyboard first.
+- **Shift + F12** switches between normal (Unicode) Bangla and old Bijoy (ANSI) text while you type Bangla, and
+  shows a sign saying which one it is.
+- Choose any key from **F1 to F12**, Ctrl + Space or Ctrl + Alt + B in **Typing style**.
+- Holding the key down no longer switches back and forth.
+- The keys keep working when the bar is hidden.
+
+### Fixed
+- The bar could say বাংলা while the computer typed English letters, on computers that also have Windows' own
+  Bangla (India) keyboard. Avro itself now tells the bar whether it is on, and the bar tries every way of
+  switching until it really is.
+- The message about hiding the bar named a page that does not exist.
+
 ## 1.1.0
 
 ### New

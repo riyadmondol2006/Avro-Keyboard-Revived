@@ -46,13 +46,13 @@ pub enum TextSize {
 }
 
 impl TextSize {
-    /// Scale factor relative to the platform's normal UI font.
+    /// Scale of the settings window's text (16 px at normal size).
     pub fn scale(self) -> f32 {
         match self {
             TextSize::Normal => 1.0,
-            TextSize::Large => 1.25,
-            TextSize::ExtraLarge => 1.5,
-            TextSize::Huge => 2.0,
+            TextSize::Large => 1.15,
+            TextSize::ExtraLarge => 1.35,
+            TextSize::Huge => 1.7,
         }
     }
 

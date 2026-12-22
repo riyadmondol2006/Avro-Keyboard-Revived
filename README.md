@@ -1,100 +1,150 @@
 <p align="center">
-  <img src="assets/logo/banner.png" alt="Avro Keyboard Revived" width="560">
+  <img src="assets/logo/banner.png" alt="Avro Keyboard Revived" width="520">
+</p>
+
+<h3 align="center">Type Bangla on Windows, macOS and Linux</h3>
+<p align="center">যেভাবে বলেন, সেভাবেই লিখুন: <code>ami banglay likhi</code> → আমি বাংলায় লিখি</p>
+
+<p align="center">
+  <a href="https://github.com/riyadmondol2006/Avro-Keyboard-Revived/releases/latest"><img alt="Latest version" src="https://img.shields.io/github/v/release/riyadmondol2006/Avro-Keyboard-Revived?label=download&color=0B7A55"></a>
+  <a href="https://github.com/riyadmondol2006/Avro-Keyboard-Revived/actions/workflows/ci.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/riyadmondol2006/Avro-Keyboard-Revived/ci.yml?branch=master&label=tests"></a>
+  <a href="LICENSE.txt"><img alt="License: MPL 2.0" src="https://img.shields.io/badge/license-MPL%202.0-3E4A46"></a>
 </p>
 
 <p align="center">
-  <b>Easy Bangla typing for Windows, macOS and Linux.</b><br>
-  সহজে বাংলা লিখুন — উইন্ডোজ, ম্যাক আর লিনাক্সে।
+  <img src="assets/screenshots/home.png" alt="The home page: Bangla typing is ready, and how to switch between Bangla and English" width="720">
 </p>
 
-<p align="center">
-  <a href="https://github.com/riyadmondol2006/Avro-Keyboard-Revived/releases/latest"><b>⬇ Download the latest version</b></a>
-</p>
+Avro Keyboard Revived is a new version of [Avro Keyboard](https://github.com/mugli/Avro-Keyboard), the
+free Bangla keyboard that millions of people learned to type with. The typing rules are the same, taken line by
+line from the original. Everything around them is new and written in Rust: a real input method on each
+system, large and clear windows, and updates that install by themselves.
 
----
+**[বাংলায় পড়ুন ↓](#বাংলায়)**
 
-**Avro Keyboard Revived** is a modern, cross-platform rewrite of the much-loved
-[Avro Keyboard](https://github.com/mugli/Avro-Keyboard) in Rust. Type Bangla the
-way millions already do — with **Avro Phonetic** (`amar sonar bangla` →
-আমার সোনার বাংলা) or with a fixed keyboard layout — on every computer you use.
+## Download
 
-## Install
-
-| Your computer | Download | Then |
+| Your computer | File | Then |
 |---|---|---|
-| **Windows 7, 8, 10, 11** (32 & 64-bit) | `…-windows-setup.exe` | Double-click, press **Next** until it finishes. |
-| **Mac** (Apple Silicon & Intel, macOS 11+) | `…-macos-universal.dmg` | Drag the app to **Applications** and open it once. |
-| **Ubuntu / Debian / Mint** | `…_amd64.deb` | Double-click to install. |
-| **Fedora / openSUSE** | `…x86_64.rpm` | Double-click to install. |
-| **Other Linux** | `…-linux-x86_64.tar.gz` | Extract and run `sudo ./install.sh`. |
+| **Windows 7, 8, 10, 11** (32 or 64-bit) | `…-windows-setup.exe` | Double-click it and press **Install**. |
+| **Mac** (macOS 11 or newer) | `…-macos-universal.dmg` | Drag the app to **Applications**, then open it once. |
+| **Ubuntu, Debian, Linux Mint** | `…_amd64.deb` | Double-click it. |
+| **Fedora, openSUSE** | `….x86_64.rpm` | Double-click it. |
+| **Other Linux** | `…-linux-x86_64.tar.gz` | Extract it and run `sudo ./install.sh`. |
 
-All files are on the [releases page](https://github.com/riyadmondol2006/Avro-Keyboard-Revived/releases/latest).
-After installing, open **Avro Keyboard Revived**: a short welcome guide turns on
-Bangla typing and lets you practise.
+Get the file from the **[latest release](https://github.com/riyadmondol2006/Avro-Keyboard-Revived/releases/latest)**.
+Then open *Avro Keyboard Revived*: a short guide turns Bangla typing on and lets you try it.
 
-**Switch between Bangla and English**
+<details>
+<summary><b>Windows says “Windows protected your PC”</b></summary>
 
-* **Windows:** click the big **বাংলা / English** button on the floating bar (bottom right, above the clock). It turns on the Bangla keyboard by itself if needed. **F12** also switches. (Or press **Windows + Space**, Windows 7: left **Alt + Shift**, to choose *Bangla* the usual way.)
-* **Mac:** **Control + Space** or the 🌐 Globe key.
-* **Linux (GNOME):** **Super + Space** (IBus).
+The installer is not signed with a paid certificate yet, so Windows does not know it. Click **More info**, then
+**Run anyway**.
+</details>
 
-## What's new compared to the original Avro Keyboard
+<details>
+<summary><b>macOS says the app “cannot be opened”</b></summary>
 
-The rewrite was shaped by what people actually complained about (GitHub issues, Microsoft Q&A,
-OpenBangla / iAvro / ibus-avro reports):
+The app is not notarized by Apple yet. Open **System Settings → Privacy & Security**, scroll down and click
+**Open Anyway**. You may have to log out and in once before *Avro Keyboard Revived* appears in your input
+sources.
+</details>
 
-| Problem people had | What Revived does |
+## Switch between Bangla and English
+
+On Windows a small bar sits at the top of the screen. Click **বাংলা** or **English** on it, or press **F12** in
+any program. Both work while another keyboard is active, too: Avro turns itself on.
+
+<p align="center"><img src="assets/screenshots/bar.png" alt="The floating bar, set to Bangla and set to English" width="560"></p>
+
+| Windows | |
 |---|---|
-| Garbled or out-of-order letters in Chrome, Edge, Facebook/Messenger; broken by "keyboard protection" in security software | On Windows it is a real **Text Services Framework input method**, not a keyboard hook. The word being typed is a proper composition; no fake Backspaces are ever sent. |
-| Word "Not Responding" when typing fast, Excel deleting text | Same fix: text is inserted by Windows' own input method framework. |
-| Windows only | **Windows 7–11 (32 & 64-bit), macOS (native InputMethodKit) and Linux (native IBus engine)** from one Rust code base. |
-| Mode switches per window, gets "stuck" in the wrong language | One Bangla/English mode shared by all apps, a big **বাংলা / English** sign when it changes, and an অ/A button on the taskbar. |
-| Hard to see which language is on; switching needs a key you must remember | The classic Top Bar, rebuilt as a **floating bar** (Windows, on by default): one big বাংলা / English button that also turns the Bangla keyboard on, the typing style, settings. Drag it anywhere and it stays there; it never steals the keyboard focus, hides over full-screen videos and games, follows the text size and high-contrast settings, and can be made smaller or hidden. |
-| On Linux, the word vanishes when you click elsewhere; the space ends up before the word | Text is committed on focus loss, and the word and the space are committed together. |
-| Old, tiny, hard-to-read interface | Big, clear windows with a **Bangla interface by default**, adjustable text size, high-contrast mode, a welcome guide, a practice box and a printable cheat sheet. |
-| No updates for years, manual downloads | **Automatic, signed updates** (Ed25519-signed checksums), on by default, can be turned off. |
-| Lost my own autocorrect words after upgrading | Your words live in their own file and are never overwritten, and **My words** can bring in the words from the original Avro Keyboard on the same PC. |
-| Text from old SutonnyMJ/Bijoy documents shows as `Avwg evsjvq` | **Fix old Bijoy text** turns it into normal Bangla (and back) with paste and copy. |
-| Phone numbers and OTP codes come out as ১২৩ | An option types numbers in English while you type Bangla. |
+| **F12** | Bangla ↔ English, from any program. Can be any key from F1 to F12, Ctrl + Space or Ctrl + Alt + B. |
+| **Shift + F12** | Normal (Unicode) Bangla ↔ old Bijoy (ANSI) text, while typing Bangla. |
+| **Tab**, **↑**, **↓** | Another word in the list of suggestions. **Space** or **Enter** types it. |
 
-Everything that made Avro great stays: the same Avro Phonetic rules (ported line by
-line from the original Delphi source), the 160,000-word suggestion dictionary,
-autocorrect, remembered choices, and the classic fixed layouts — **Probhat,
-National (Jatiya), Bornona, Munir Optima, Avro Easy** — including old-style reph and
-automatic vowel forming.
+F12, Shift + F12 and Tab are the keys the original Avro used. Its Ctrl + F7 (spell checker) is not here, because
+there is no spell checker yet.
+
+On a **Mac**, press **Control + Space** or the 🌐 key. On **Linux** with GNOME, press **Super + Space**.
+
+## What it does
+
+- **Avro Phonetic.** Write the sound in English letters and get Bangla, with suggestions from 160,000 words,
+  autocorrect, and a memory for the words you pick.
+- **Fixed keyboards** for people who know one: Probhat, National (Jatiya), Munir Optima, Bornona, Avro Easy.
+- **Easy to see.** Everything is in Bangla or English, in four text sizes, with a white-on-black mode for weak
+  eyesight.
+- **Ten short lessons** for people who have never typed Bangla, and the typing rules on one page to print.
+- **Repairs old Bijoy text.** Paste `Avwg evsjvq` and copy আমি বাংলায়, or the other way round.
+- **Your own words.** Make `bd` write বাংলাদেশ. Words from the original Avro on the same computer can be
+  brought over.
+- **Updates itself.** Each update is checked against the project's signature first. You can turn this off.
+- **Light.** The part that types uses about 10 MB and no processor time while you are not typing.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshots/learn.png" alt="A typing lesson"></td>
+    <td width="50%"><img src="assets/screenshots/look.png" alt="Language and text size"></td>
+  </tr>
+</table>
+
+## Why a new version
+
+The original types by watching the keyboard, deleting letters and typing them again. Modern programs and
+security software trip over that. This version is a proper input method on every system (Text Services Framework on
+Windows, InputMethodKit on macOS, IBus on Linux), which fixes the complaints people have had for years:
+
+- letters out of order in Chrome, Facebook and Messenger
+- Word that stops responding, Excel that deletes text
+- on Linux, a word that disappears when you click somewhere else
+- nothing for Mac and Linux in the same program
+
+## Privacy
+
+What you type stays on your computer. The program goes online for one thing: to ask GitHub whether there is a new
+version. The words you add and pick are kept in plain files in your own user folder.
+
+## বাংলায়
+
+**অভ্র কিবোর্ড রিভাইভড** দিয়ে উইন্ডোজ, ম্যাক আর লিনাক্সে সহজে বাংলা লেখা যায়। ইংরেজি অক্ষরে উচ্চারণ লিখলেই
+বাংলা হয়ে যায়।
+
+1. ওপরের [তালিকা](#download) থেকে আপনার কম্পিউটারের ফাইলটি নামিয়ে ইনস্টল করুন। উইন্ডোজে নীল রঙের “Windows
+   protected your PC” লেখা এলে **More info**, তারপর **Run anyway** চাপুন।
+2. **Avro Keyboard Revived** খুলুন। ছোট একটি পরিচিতি ধাপে ধাপে বাংলা লেখা চালু করে দেবে।
+3. বাংলা আর ইংরেজি বদলাতে **F12** চাপুন, অথবা পর্দার ওপরের ছোট বারে **বাংলা** বা **English**-এ ক্লিক করুন।
+
+লেখা ছোট মনে হলে **দেখতে কেমন** পাতায় বড় করে নিন। কোনো সমস্যা হলে
+[এখানে জানান](https://github.com/riyadmondol2006/Avro-Keyboard-Revived/issues), বাংলাতেই লিখতে পারেন।
 
 ## For developers
 
-```
-crates/
-  avro-core/          the typing engine (phonetic, dictionary, layouts, Bijoy) — platform independent
-  avro-shared/        config file, user data, logging
-  avro-ibus/          Linux: IBus engine (pure Rust, zbus)
-  avro-tsf/           Windows: Text Services Framework input method (COM DLL)
-  avro-imk/           macOS: InputMethodKit input method
-  avro-app/           settings app, welcome guide, practice box, auto-updater
-  avro-release-tool/  release signing
-packaging/            Windows installer (Inno Setup), macOS bundle/DMG, Linux deb/rpm
-tests/ibus/           IBus integration test (runs a private ibus-daemon)
-tools/                data conversion and logo generation scripts
-```
-
 ```bash
-cargo test --workspace                       # unit tests (engine, config, updater, ...)
-cargo build -p avro-ibus && tests/ibus/run.sh   # Linux end-to-end IBus test
-cargo run -p avro-app                        # settings app
+cargo test --workspace                          # engine, settings, updater, every page
+cargo run -p avro-app                           # the settings window
+cargo build -p avro-ibus && tests/ibus/run.sh   # Linux: types into a private IBus
 ```
 
-Releases are built by GitHub Actions (`.github/workflows/release.yml`) when a `v*` tag
-is pushed: Windows installer, universal macOS app, `.deb`, `.rpm` and `.tar.gz`, plus
-`SHA256SUMS.txt` signed with the release key (`UPDATE_SIGNING_KEY` secret).
+| Crate | |
+|---|---|
+| [`avro-core`](crates/avro-core) | The typing engine: phonetic rules, dictionary, fixed keyboards, Bijoy. No system code. |
+| [`avro-shared`](crates/avro-shared) | Settings file, the user's words, logs. |
+| [`avro-tsf`](crates/avro-tsf) | Windows input method (a COM DLL) and the floating bar. |
+| [`avro-imk`](crates/avro-imk) | macOS input method. |
+| [`avro-ibus`](crates/avro-ibus) | Linux input method for IBus. |
+| [`avro-app`](crates/avro-app) | Settings window ([iced](https://iced.rs)), lessons, updater. |
+| [`avro-release-tool`](crates/avro-release-tool) | Signs releases. |
 
-The original Delphi source code of Avro Keyboard is preserved in the git history at
-the tag `legacy-delphi`.
+The CI types into Notepad on a real Windows desktop, clicks the bar, presses F12, and does the same with IBus on
+Linux. Pushing a tag such as `v1.2.0` builds, signs and publishes the installers
+([release.yml](.github/workflows/release.yml)). The Delphi source of the original is in the git history under the tag
+[`legacy-delphi`](https://github.com/riyadmondol2006/Avro-Keyboard-Revived/tree/legacy-delphi).
+
+Bug reports and fixes are welcome. For a typing problem, say what you typed, what you expected and which program you were in.
 
 ## Credits and license
 
-Avro Keyboard was created by Mehdi Hasan Khan and OmicronLab, and released as open source
-under the Mozilla Public License 2.0. Avro Keyboard Revived continues that work and is also
-licensed under the **[Mozilla Public License 2.0](LICENSE.txt)**. The bundled Noto Sans and
-Noto Sans Bengali fonts are licensed under the SIL Open Font License 1.1.
+Avro Keyboard was made by Mehdi Hasan Khan and [OmicronLab](https://www.omicronlab.com/), who released it as open
+source. This project continues it under the same [Mozilla Public License 2.0](LICENSE.txt). The Noto fonts inside are
+under the SIL Open Font License 1.1.
