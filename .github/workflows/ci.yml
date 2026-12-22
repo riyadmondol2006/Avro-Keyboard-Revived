@@ -107,6 +107,8 @@ jobs:
           Copy-Item packaging\windows\shot.ps1 pictures
           $env:AVRO_E2E_SHOTS = "$PWD\pictures"
           $exe = "$PWD\target\x86_64-win7-windows-msvc\release\avro-keyboard-revived.exe"
+          target\x86_64-win7-windows-msvc\release\examples\e2e_topbar.exe $exe f12-first
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           target\x86_64-win7-windows-msvc\release\examples\e2e_topbar.exe $exe
           $code = $LASTEXITCODE
           $p = Get-Process avro-keyboard-revived -ErrorAction SilentlyContinue | Select-Object -First 1

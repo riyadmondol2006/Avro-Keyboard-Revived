@@ -8,7 +8,12 @@
 //! Bangla, and back. Shift+F12 must switch the old Bijoy output on and off.
 //! The bar is left running so the caller can measure its memory and CPU use.
 //!
-//!   e2e_topbar.exe <path to avro-keyboard-revived.exe>
+//!   e2e_topbar.exe <path to avro-keyboard-revived.exe> [f12-first]
+//!
+//! With `f12-first` it only checks F12 in a fresh Notepad where Avro has
+//! never been on, and that it was the bar that heard the key. In the full
+//! test Avro can still be on in the background on some computers, and then
+//! the text service gets the key instead.
 //!
 //! With `AVRO_E2E_SHOTS=<folder>` it runs `<folder>\\shot.ps1 <name>` (if
 //! there is one) at interesting moments, to take pictures of the screen.
@@ -204,6 +209,16 @@ mod win {
         println!("picture {name}: {r:?}");
     }
 
+    /// How often the bar has turned the Avro keyboard on, from its log.
+    fn times_bar_turned_avro_on() -> usize {
+        avro_shared::paths::log_dir()
+            .and_then(|d| std::fs::read_to_string(d.join("topbar.log")).ok())
+            .map_or(0, |log| {
+                log.matches("switching to Bangla (the Bangla keyboard is off)")
+                    .count()
+            })
+    }
+
     /// Make the ordinary English (US) keyboard the active one.
     fn english_keyboard(main: HWND) {
         let english = HKL(0x0409_0409 as _);
@@ -244,6 +259,7 @@ mod win {
             println!("usage: e2e_topbar <avro-keyboard-revived.exe>");
             return 2;
         };
+        let f12_first = std::env::args().nth(2).as_deref() == Some("f12-first");
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
@@ -309,6 +325,25 @@ mod win {
         };
         check("English keyboard", "ok ", "ok ");
 
+        if f12_first {
+            sleep(Duration::from_millis(1500));
+            let before = times_bar_turned_avro_on();
+            tap(&[VK_F12]);
+            sleep(Duration::from_secs(2));
+            check("F12 where Avro was never on", "ami ", "আমি ");
+            let heard = times_bar_turned_avro_on() == before + 1;
+            println!("the bar heard the key: {heard}");
+            tap(&[VK_F12]);
+            sleep(Duration::from_millis(500));
+            check("F12 again", "ok ", "ok ");
+            let _ = notepad.kill();
+            let _ = bar_process.kill();
+            println!("failed: {failed:?}");
+            let ok = heard && failed.is_empty();
+            println!("F12 FIRST {}", if ok { "PASSED" } else { "FAILED" });
+            return if ok { 0 } else { 1 };
+        }
+
         // One click: Bangla.
         let (x, y) = part(bar, PART_BANGLA);
         click_at(x, y);
@@ -339,8 +374,17 @@ mod win {
         english_keyboard(main);
         sleep(Duration::from_millis(1500));
         picture("english");
+        let before = times_bar_turned_avro_on();
         tap(&[VK_F12]);
         sleep(Duration::from_secs(2));
+        println!(
+            "who heard F12: {}",
+            if times_bar_turned_avro_on() > before {
+                "the bar"
+            } else {
+                "the text service (Avro was still on)"
+            }
+        );
         println!("Notepad's keyboard after F12: {:08x}", keyboard_id(main));
         check("F12 from the English keyboard", "ami ", "আমি ");
         // Now the text service gets the key itself.
