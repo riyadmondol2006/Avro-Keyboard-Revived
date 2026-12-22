@@ -80,7 +80,7 @@ On a **Mac**, press **Control + Space** or the 🌐 key. On **Linux** with GNOME
 - **Your own words.** Make `bd` write বাংলাদেশ. Words from the original Avro on the same computer can be
   brought over.
 - **Updates itself.** Each update is checked against the project's signature first. You can turn this off.
-- **Light.** The part that types uses about 10 MB and no processor time while you are not typing.
+- **Light.** The bar uses about 16 MB of memory on Windows, and no processor time while it waits.
 
 <table>
   <tr>

@@ -1283,15 +1283,25 @@ fn open_settings() {
 
 /// Switch to Bangla (`true`) or English typing.
 fn set_bangla(hwnd: HWND, bangla: bool) {
-    let Some((keyboard_bangla, has_tsf)) = with_bar(|b| (b.keyboard_bangla, b.tsf.is_some()))
-    else {
+    let Some(keyboard_bangla) = with_bar(|b| b.keyboard_bangla) else {
         return;
     };
+    if !bangla && !keyboard_bangla {
+        // Another keyboard is on: that already types English.
+        return;
+    }
     log::info!(
         "switching to {} (the Bangla keyboard is {})",
         if bangla { "Bangla" } else { "English" },
         if keyboard_bangla { "on" } else { "off" }
     );
+    // The mode first, so that Avro starts in it.
+    with_bar(|b| {
+        if let Some(t) = &b.tsf {
+            t.set_mode(bangla);
+        }
+        b.mode_bangla = bangla;
+    });
     if bangla && !keyboard_bangla {
         let window = foreground_window().unwrap_or_default();
         log::info!("the window's keyboard: {:08x}", window_hkl(window));
@@ -1303,23 +1313,15 @@ fn set_bangla(hwnd: HWND, bangla: bool) {
             open_settings();
             return;
         };
-        with_bar(|b| b.switching = Some((window, steps)));
+        with_bar(|b| {
+            b.switching = Some((window, steps));
+            // Show the new state at once; `check_activation` confirms it.
+            b.keyboard_bangla = true;
+        });
         take_step(first, window);
         unsafe {
             SetTimer(Some(hwnd), TIMER_ACTIVATION, SWITCH_CHECK_MS, None);
         }
-    }
-    if has_tsf {
-        with_bar(|b| {
-            if let Some(t) = &b.tsf {
-                t.set_mode(bangla);
-            }
-            // Show the new state at once; the next check confirms it.
-            b.mode_bangla = bangla;
-            if bangla {
-                b.keyboard_bangla = true;
-            }
-        });
     }
     refresh(hwnd, Change::Mode);
 }
